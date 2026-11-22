@@ -45,6 +45,7 @@ extern "C" {
 #include "rc_event_gate.h"
 #include "rc_input_mode.h"
 #include "rc_source_select.h"
+#include "rc_status_led.h"
 
 // 自定义波特率 (termios2 BOTHER): 标准 termios 表没有 100000/400000/420000。
 // 用宏把内核 <asm/termbits.h> 的 struct termios 重命名, 避免与 glibc <termios.h> 冲突。
@@ -2063,6 +2064,16 @@ int main(int argc, char **argv)
     }
 
     // 主循环: 状态文件写入 + 控制台打印 (SBUS/CRSF 输出走独立事件驱动)
+    RcStatusLed status_led;
+    SysfsGpioLed gpio_led(194);
+    const bool gpio_led_ready = gpio_led.initialize();
+    bool gpio_led_write_failed = false;
+    if (gpio_led_ready) {
+        std::printf("[dji_rc] PG2 RC LED ready: gpio194 active-low\n");
+    } else {
+        std::fprintf(stderr, "[dji_rc] PG2 RC LED unavailable: %s\n",
+                     std::strerror(errno));
+    }
     std::printf("[dji_rc] Ctrl+C 停止\n\n");
     uint64_t main_loop_generation = g_main_loop_gate.generation();
     while (!g_stop.load(std::memory_order_relaxed)) {
@@ -2106,6 +2117,18 @@ int main(int argc, char **argv)
         RcSourceDecision d = rc_select_priority_source(s20, age20, s0, age0,
                                                        P20_PRIORITY_US, RC_STALE_US);
         bool serialActive = (d.active != RcActiveSource::None);
+        if (gpio_led_ready) {
+            const bool led_lit = status_led.update(serialActive || adbFresh, n);
+            if (!gpio_led.write_lit(led_lit)) {
+                if (!gpio_led_write_failed) {
+                    std::fprintf(stderr, "[dji_rc] PG2 RC LED write failed: %s\n",
+                                 std::strerror(errno));
+                }
+                gpio_led_write_failed = true;
+            } else {
+                gpio_led_write_failed = false;
+            }
+        }
         rc_state_t merged;
         rc_merge(&s20, age20, &s0, age0, RC_STALE_US, &merged);
         RcInputMode inputMode = g_rc_input_mode.load(std::memory_order_acquire);
@@ -2278,6 +2301,7 @@ int main(int argc, char **argv)
     }
 
     g_stop.store(true);
+    gpio_led.shutdown();
     g_adb_publish_gate.stop();
     g_main_loop_gate.stop();
     g_crsf_stop.store(true);

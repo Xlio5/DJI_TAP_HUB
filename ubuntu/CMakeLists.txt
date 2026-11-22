@@ -134,6 +134,17 @@ target_link_libraries(rc_event_gate_test PRIVATE
 
 add_test(NAME rc_event_gate_test COMMAND rc_event_gate_test)
 
+add_executable(rc_status_led_test
+    tests/rc_status_led_test.cpp
+    src/rc_status_led.cpp
+)
+
+target_include_directories(rc_status_led_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+add_test(NAME rc_status_led_test COMMAND rc_status_led_test)
+
 install(TARGETS usb_tund web_server DESTINATION /usr/local/bin)
 
 # DJI RC 双路串口解码守护进程
@@ -146,6 +157,7 @@ add_executable(dji_rc
     src/adb_getevent_rc.cpp
     src/adb_rc_fusion.cpp
     src/rc_source_select.cpp
+    src/rc_status_led.cpp
     src/duml.c
     src/rc_decode.c
     src/chmap.c
