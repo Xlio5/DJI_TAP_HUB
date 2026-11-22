@@ -2065,7 +2065,7 @@ int main(int argc, char **argv)
 
     // 主循环: 状态文件写入 + 控制台打印 (SBUS/CRSF 输出走独立事件驱动)
     RcStatusLed status_led;
-    SysfsGpioLed gpio_led(194);
+    GpioCdevLed gpio_led(194);
     const bool gpio_led_ready = gpio_led.initialize();
     bool gpio_led_write_failed = false;
     if (gpio_led_ready) {

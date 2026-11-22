@@ -85,6 +85,14 @@ int main()
 
     SysfsGpioLed missing(194, (root / "missing").string());
     expect(missing.initialize(), false, "missing sysfs root degrades cleanly");
+
+    GpioCdevLed cdev(194, (root / "gpiochip0").string());
+    std::ofstream(root / "gpiochip0").close();
+    expect(cdev.initialize(), false,
+           "regular file is rejected as a GPIO character device");
+    expect(cdev.write_lit(true), false,
+           "uninitialized character device rejects writes");
+    cdev.shutdown();
     std::filesystem::remove_all(root);
     return failures == 0 ? 0 : 1;
 }

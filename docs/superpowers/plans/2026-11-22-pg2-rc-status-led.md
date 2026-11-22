@@ -4,9 +4,9 @@
 
 **Goal:** 在 V3s PG2 上提供低有效遥控状态灯，串口或 ADB DJI 数据有效时 5Hz 快闪，否则 1Hz 慢闪。
 
-**Architecture:** 新建无硬件依赖的 `RcStatusLed` 状态机，以微秒时间和布尔数据有效性计算目标电平；sysfs GPIO 封装只负责 GPIO194 初始化与写入。`dji_rc` 主循环复用 `serialActive`、`adbFresh`，每拍非阻塞更新 LED。
+**Architecture:** 新建无硬件依赖的 `RcStatusLed` 状态机，以微秒时间和布尔数据有效性计算目标电平；GPIO cdev v2 封装负责 PG2 初始化与写入。`dji_rc` 主循环复用 `serialActive`、`adbFresh`，每拍非阻塞更新 LED。设备树禁用未使用但占用 PG2 的 mmc1。
 
-**Tech Stack:** C++17、Linux sysfs GPIO、CMake/CTest、V3s Buildroot。
+**Tech Stack:** C++17、Linux GPIO cdev ABI v2、CMake/CTest、V3s Buildroot。
 
 ---
 
@@ -56,7 +56,7 @@ ctest --test-dir build/linux -R rc_status_led_test --output-on-failure
 
 预期：1/1 通过。
 
-### Task 2: 实现 GPIO194 sysfs 输出
+### Task 2: 实现 PG2 GPIO 输出
 
 **Files:**
 - Modify: `ubuntu/src/rc_status_led.h`
@@ -138,10 +138,10 @@ git add ubuntu/CMakeLists.txt ubuntu/src/rc_status_led.* \
 git commit -m "feat(ubuntu): 添加 PG2 遥控状态灯"
 ```
 
-- [ ] **Step 2: 构建带版本和时间戳的 V3s 产物并部署**
+- [ ] **Step 2: 禁用空闲 mmc1 并构建带版本和时间戳的 V3s 产物**
 
-沿用项目现有 V3s 交叉编译与发布流程，产物和 manifest 遵循 `{artifact}_{version}_{YYYYMMDD_HHMMSS}` 命名规则。
+将运行中 DTB 的 `/soc/mmc@1c10000/status` 改为 `disabled`，释放 PG2。沿用项目现有 V3s 交叉编译与发布流程，产物和 manifest 遵循 `{artifact}_{version}_{YYYYMMDD_HHMMSS}` 命名规则。
 
 - [ ] **Step 3: 目标机读回**
 
-部署后读取 `/sys/class/gpio/gpio194/direction` 与 `value`，确认方向为 `out`；观察无数据 1Hz、串口有效 5Hz、ADB 有效 5Hz，并核对 `dji_rc` 主链路仍持续输出。
+部署后读取 debugfs GPIO 状态，确认 PG2 由 `dji_rc_status_led` 持有；观察无数据 1Hz、串口有效 5Hz、ADB 有效 5Hz，并核对 `dji_rc` 主链路仍持续输出。

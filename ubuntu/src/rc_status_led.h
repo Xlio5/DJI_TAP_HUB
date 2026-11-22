@@ -33,3 +33,20 @@ private:
     bool ready_ = false;
     int last_value_ = -1;
 };
+
+class GpioCdevLed {
+public:
+    explicit GpioCdevLed(unsigned int line_offset = 194,
+                         std::string chip_path = "/dev/gpiochip0");
+    ~GpioCdevLed();
+
+    bool initialize();
+    bool write_lit(bool lit);
+    void shutdown();
+
+private:
+    unsigned int line_offset_;
+    std::string chip_path_;
+    int line_fd_ = -1;
+    int last_value_ = -1;
+};
