@@ -19,8 +19,15 @@ public final class RootChannelTransport implements RootTransport {
     private static final File OUTPUT_FILE = new File("/data/local/tmp/rout");
     private static final Pattern EXIT_MARKER = Pattern.compile("(?s)(.*)\\n?\\[rc=(\\d+)]\\s*$");
     private static final Pattern SAFE_ARGUMENT = Pattern.compile("[-A-Za-z0-9_./:%]+\\z");
+    private static final Pattern SAFE_SYSFS_SCRIPT = Pattern.compile(
+            "\\Q/mnt/dji_persist/.sup/toybox\\E printf %s "
+                    + "(?:soc:dji_devices|353|out|0|1) \\| "
+                    + "\\Q/mnt/dji_persist/.sup/toybox\\E dd of="
+                    + "(?:/sys/bus/platform/drivers/dji-devices/(?:unbind|bind)"
+                    + "|/sys/class/gpio/(?:export|unexport|gpio353/(?:direction|value)))\\z");
 
     private static final Object CHANNEL_LOCK = new Object();
+    private static boolean channelDesynchronized;
 
     @Override
     public CommandResult ensureReady(long timeoutMs) {
@@ -76,16 +83,36 @@ public final class RootChannelTransport implements RootTransport {
             commandText.append(argument);
         }
 
+        return runCommandText(commandText.toString(), timeoutMs);
+    }
+
+    @Override
+    public CommandResult runTrustedScript(String script, long timeoutMs) {
+        if (script == null || !SAFE_SYSFS_SCRIPT.matcher(script).matches()) {
+            return CommandResult.failure("Run trusted root script", 2,
+                    "Unsafe trusted script");
+        }
+        return runCommandText(script, timeoutMs);
+    }
+
+    private CommandResult runCommandText(String commandText, long timeoutMs) {
         synchronized (CHANNEL_LOCK) {
             if (!COMMAND_FILE.canWrite() || !OUTPUT_FILE.canWrite()) {
-                return CommandResult.failure(commandText.toString(), 13,
+                return CommandResult.failure(commandText, 13,
                         "Root channel files are not writable");
+            }
+            if (channelDesynchronized) {
+                CommandResult drained = drainLateResult(timeoutMs);
+                if (!drained.isSuccess()) {
+                    return drained;
+                }
+                channelDesynchronized = false;
             }
             try {
                 writeFile(OUTPUT_FILE, "");
                 writeFile(COMMAND_FILE, commandText + "\n");
             } catch (IOException e) {
-                return CommandResult.failure(commandText.toString(), 5, e.toString());
+                return CommandResult.failure(commandText, 5, e.toString());
             }
 
             long deadline = SystemClock.elapsedRealtime() + timeoutMs;
@@ -95,19 +122,39 @@ public final class RootChannelTransport implements RootTransport {
                 try {
                     output = readFile(OUTPUT_FILE);
                 } catch (IOException e) {
-                    return CommandResult.failure(commandText.toString(), 5, e.toString());
+                    return CommandResult.failure(commandText, 5, e.toString());
                 }
                 Matcher marker = EXIT_MARKER.matcher(output);
                 if (marker.matches()) {
                     int exitCode = Integer.parseInt(marker.group(2));
                     String body = marker.group(1).trim();
                     return exitCode == 0
-                            ? CommandResult.success(commandText.toString(), body)
-                            : CommandResult.failure(commandText.toString(), exitCode, body);
+                            ? CommandResult.success(commandText, body)
+                            : CommandResult.failure(commandText, exitCode, body);
                 }
             }
-            return CommandResult.failure(commandText.toString(), 124, "Root command timeout");
+            channelDesynchronized = true;
+            return CommandResult.failure(commandText, 124,
+                    "Root command timeout; channel quarantined until the late result is drained");
         }
+    }
+
+    private CommandResult drainLateResult(long timeoutMs) {
+        long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(50L);
+            try {
+                Matcher marker = EXIT_MARKER.matcher(readFile(OUTPUT_FILE));
+                if (marker.matches()) {
+                    writeFile(OUTPUT_FILE, "");
+                    return CommandResult.success("Drain late root result", marker.group(0));
+                }
+            } catch (IOException e) {
+                return CommandResult.failure("Drain late root result", 5, e.toString());
+            }
+        }
+        return CommandResult.failure("Drain late root result", 124,
+                "Root channel remains desynchronized; no new command was submitted");
     }
 
     private CommandResult probeRoot(long timeoutMs) {

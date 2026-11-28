@@ -37,8 +37,7 @@ public final class NetworkController implements NetworkControl {
             return cleanup;
         }
         if (!blocked) {
-            return CommandResult.success("Restore DJI public network",
-                    "RC Guard IPv4 and IPv6 rules removed");
+            return verifyUnblocked();
         }
 
         CommandResult ipv4 = runRequiredPlan(FirewallPlan.installIpv4(uids));
@@ -56,6 +55,38 @@ public final class NetworkController implements NetworkControl {
         return CommandResult.success("Block all DJI public network",
                 "IPv4 and IPv6 rules installed and observed for "
                         + uids.size() + " UIDs: " + uids + "\n" + verified.getOutput());
+    }
+
+    private CommandResult verifyUnblocked() {
+        CommandResult output4 = transport.run(
+                new String[]{IPTABLES, "-S", "OUTPUT"}, COMMAND_TIMEOUT_MS);
+        CommandResult output6 = transport.run(
+                new String[]{IP6TABLES, "-S", "OUTPUT"}, COMMAND_TIMEOUT_MS);
+        if (!output4.isSuccess()) return output4;
+        if (!output6.isSuccess()) return output6;
+        boolean jumpsRemain = OwnedJumpParser.hasAnyJump(output4.getOutput(), FirewallPlan.IPV4_CHAIN)
+                || OwnedJumpParser.hasAnyJump(output4.getOutput(), FirewallPlan.LEGACY_IPV4_CHAIN)
+                || OwnedJumpParser.hasAnyJump(output6.getOutput(), FirewallPlan.IPV6_CHAIN)
+                || OwnedJumpParser.hasAnyJump(output6.getOutput(), FirewallPlan.LEGACY_IPV6_CHAIN);
+        if (jumpsRemain) {
+            return CommandResult.failure("Restore DJI public network", 1,
+                    "RC Guard OUTPUT jumps remain after cleanup");
+        }
+        for (String[] chain : new String[][]{
+                {IPTABLES, FirewallPlan.IPV4_CHAIN},
+                {IPTABLES, FirewallPlan.LEGACY_IPV4_CHAIN},
+                {IP6TABLES, FirewallPlan.IPV6_CHAIN},
+                {IP6TABLES, FirewallPlan.LEGACY_IPV6_CHAIN}}) {
+            CommandResult exists = transport.run(
+                    new String[]{chain[0], "-S", chain[1]}, COMMAND_TIMEOUT_MS);
+            if (exists.isSuccess() || !isMissingChain(exists)) {
+                return CommandResult.failure("Restore DJI public network", 1,
+                        "RC Guard chain still exists or cannot be verified: " + chain[1]
+                                + "\n" + exists.format());
+            }
+        }
+        return CommandResult.success("Restore DJI public network",
+                "RC Guard IPv4 and IPv6 jumps and chains are absent");
     }
 
     public CommandResult readStatus(Collection<Integer> requestedUids) {

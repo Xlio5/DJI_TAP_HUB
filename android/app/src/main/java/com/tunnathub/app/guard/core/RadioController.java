@@ -1,8 +1,5 @@
 package com.tunnathub.app.guard.core;
 
-import java.util.Arrays;
-import java.util.List;
-
 public final class RadioController implements RadioControl {
     private static final String TOYBOX = "/mnt/dji_persist/.sup/toybox";
     private static final String DRIVER = "/sys/bus/platform/drivers/dji-devices";
@@ -10,13 +7,18 @@ public final class RadioController implements RadioControl {
     private static final String GPIO = "/sys/class/gpio/gpio353";
     private static final long TIMEOUT_MS = 4_000L;
 
-    private final ProcessTransport transport;
+    private static final long ROOT_READY_TIMEOUT_MS = 10_000L;
+    private final RootTransport transport;
 
-    public RadioController(ProcessTransport transport) {
+    public RadioController(RootTransport transport) {
         this.transport = transport;
     }
 
     public CommandResult setDisabled(boolean disabled) {
+        CommandResult ready = transport.ensureReady(ROOT_READY_TIMEOUT_MS);
+        if (!ready.isSuccess()) {
+            return ready;
+        }
         if (disabled) {
             dd(DRIVER + "/unbind", "soc:dji_devices");
             dd("/sys/class/gpio/export", "353");
@@ -31,7 +33,7 @@ public final class RadioController implements RadioControl {
             dd(DRIVER + "/bind", "soc:dji_devices");
         }
 
-        RadioState state = readState();
+        RadioState state = readStateUnchecked();
         boolean success = disabled ? state.isDisabled() : state.isEnabled();
         String description = disabled ? "Disable radio" : "Enable radio";
         return success
@@ -40,6 +42,17 @@ public final class RadioController implements RadioControl {
     }
 
     public RadioState readState() {
+        return readStateUnchecked();
+    }
+
+    public CommandResult readStateResult() {
+        CommandResult ready = transport.ensureReady(ROOT_READY_TIMEOUT_MS);
+        if (!ready.isSuccess()) return ready;
+        RadioState state = readStateUnchecked();
+        return CommandResult.success("Observe radio state", state.describe());
+    }
+
+    private RadioState readStateUnchecked() {
         boolean exported = exists(GPIO);
         String direction = "";
         String value = "";
@@ -52,18 +65,16 @@ public final class RadioController implements RadioControl {
     }
 
     private CommandResult dd(String path, String value) {
-        return transport.run(args(TOYBOX, "dd", "of=" + path), value, TIMEOUT_MS);
+        return transport.runTrustedScript(
+                TOYBOX + " printf %s " + value + " | " + TOYBOX + " dd of=" + path,
+                TIMEOUT_MS);
     }
 
     private CommandResult cat(String path) {
-        return transport.run(args(TOYBOX, "cat", path), null, TIMEOUT_MS);
+        return transport.run(new String[]{TOYBOX, "cat", path}, TIMEOUT_MS);
     }
 
     private boolean exists(String path) {
-        return transport.run(args(TOYBOX, "test", "-e", path), null, TIMEOUT_MS).isSuccess();
-    }
-
-    private static List<String> args(String... arguments) {
-        return Arrays.asList(arguments);
+        return transport.run(new String[]{TOYBOX, "test", "-e", path}, TIMEOUT_MS).isSuccess();
     }
 }

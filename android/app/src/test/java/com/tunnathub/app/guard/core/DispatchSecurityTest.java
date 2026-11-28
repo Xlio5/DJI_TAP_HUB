@@ -24,4 +24,13 @@ public final class DispatchSecurityTest {
         assertFalse(result.isSuccess());
         assertTrue(result.getOutput().contains("Empty command"));
     }
+
+    @Test
+    public void rejectsUnapprovedTrustedScripts() {
+        CommandResult result = new RootChannelTransport().runTrustedScript(
+                "reboot", 100L);
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getOutput().contains("Unsafe trusted script"));
+    }
 }

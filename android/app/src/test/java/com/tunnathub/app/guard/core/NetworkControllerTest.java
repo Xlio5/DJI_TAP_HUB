@@ -8,6 +8,8 @@ import org.junit.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -171,6 +173,8 @@ public final class NetworkControllerTest {
         private String ipv4Rules = "";
         private String ipv6Rules = "";
         private String failOnFragment;
+        private final Set<String> chains = new HashSet<>(Arrays.asList(
+                "RCGUARD_DJI4", "RCGUARD_DJI6", "RCGUARD_OUT", "RCGUARD6_OUT"));
 
         private FakeRootTransport(boolean ready) {
             this.ready = ready;
@@ -187,6 +191,15 @@ public final class NetworkControllerTest {
         public CommandResult run(String[] command, long timeoutMs) {
             commands.add(command);
             String text = String.join(" ", command);
+            if (failOnFragment != null && text.contains(failOnFragment)) {
+                return CommandResult.failure(text, 1, "forced failure");
+            }
+            if (command.length == 3 && "-N".equals(command[1])) {
+                chains.add(command[2]);
+            }
+            if (command.length == 3 && "-X".equals(command[1])) {
+                chains.remove(command[2]);
+            }
             if (text.startsWith("/system/bin/iptables -D OUTPUT ")) {
                 ipv4Rules = removeRule(ipv4Rules, text, "/system/bin/iptables -D OUTPUT ");
             }
@@ -205,8 +218,12 @@ public final class NetworkControllerTest {
             if (text.equals("/system/bin/ip6tables -S OUTPUT")) {
                 return CommandResult.success(text, ipv6Rules);
             }
-            if (failOnFragment != null && text.contains(failOnFragment)) {
-                return CommandResult.failure(text, 1, "forced failure");
+            if (command.length == 3 && "-S".equals(command[1])
+                    && command[2].startsWith("RCGUARD")) {
+                return chains.contains(command[2])
+                        ? CommandResult.success(text, "-N " + command[2])
+                        : CommandResult.failure(text, 1,
+                        "No chain/target/match by that name");
             }
             return CommandResult.success(text, "ok");
         }

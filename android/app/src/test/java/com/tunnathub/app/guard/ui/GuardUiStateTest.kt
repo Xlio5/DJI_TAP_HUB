@@ -22,7 +22,8 @@ class GuardUiStateTest {
         assertTrue(running.busy)
         assertFalse(running.canSubmit)
         assertEquals(GuardDesiredState(true, false), saved.savedDesired)
-        assertFalse(saved.busy)
+        assertTrue(saved.busy)
+        assertFalse(saved.canSubmit)
     }
 
     @Test

@@ -7,7 +7,6 @@ import com.tunnathub.app.guard.core.PowerTelemetryReader
 import com.tunnathub.app.guard.core.RadioController
 import com.tunnathub.app.guard.core.RootChannelTransport
 import com.tunnathub.app.guard.core.SysfsPowerValueSource
-import com.tunnathub.app.guard.core.SystemProcessTransport
 import com.tunnathub.app.guard.model.GuardDesiredState
 import com.tunnathub.app.guard.model.GuardRunReport
 import com.tunnathub.app.guard.runtime.GuardScheduler
@@ -17,11 +16,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class GuardUiState(
     val savedDesired: GuardDesiredState,
@@ -43,8 +44,8 @@ data class GuardUiState(
 
     fun savedSuccessfully() = copy(
         savedDesired = editedDesired,
-        busy = false,
-        message = "设置已保存，已提交应用"
+        busy = true,
+        message = "设置已保存，正在应用并等待实测结果"
     )
 
     fun operationFailed(detail: String) = copy(busy = false, message = detail)
@@ -82,6 +83,7 @@ class GuardViewModel(
         if (!current.canSubmit) return
         mutableState.value = current.beginOperation()
         scope.launch {
+            val previousReportTime = store.loadLastReport()?.startedAtEpochMs ?: Long.MIN_VALUE
             val saveResult = runCatching {
                 withContext(Dispatchers.IO) { store.saveDesired(current.editedDesired) }
             }
@@ -90,7 +92,31 @@ class GuardViewModel(
                 return@launch
             }
             mutableState.value = mutableState.value.savedSuccessfully()
-            runCatching { GuardScheduler.applyNow(context, "manual") }
+            val startResult = runCatching { GuardScheduler.applyNow(context, "manual") }
+            if (startResult.isFailure) {
+                mutableState.value = mutableState.value.operationFailed(
+                    "设置已保存，但启动应用失败：${startResult.exceptionOrNull()}"
+                )
+                return@launch
+            }
+            val completed = withTimeoutOrNull(20_000L) {
+                while (true) {
+                    val report = withContext(Dispatchers.IO) { store.loadLastReport() }
+                    if (report != null && report.trigger == "manual" &&
+                        report.startedAtEpochMs > previousReportTime) {
+                        return@withTimeoutOrNull report
+                    }
+                    delay(250L)
+                }
+            }
+            if (completed == null) {
+                mutableState.value = mutableState.value.operationFailed(
+                    "设置已保存，但 20 秒内未收到应用完成结果"
+                )
+                return@launch
+            }
+            runCatching { withContext(Dispatchers.IO) { readSnapshot() } }
+                .onSuccess(::showSnapshot)
                 .onFailure {
                     mutableState.value = mutableState.value.operationFailed("设置已保存，但启动应用失败：$it")
                 }
@@ -103,16 +129,7 @@ class GuardViewModel(
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { readSnapshot() } }
                 .onSuccess { snapshot ->
-                    mutableState.value = GuardUiState(
-                        savedDesired = snapshot.desired,
-                        editedDesired = snapshot.desired,
-                        busy = false,
-                        lastReport = snapshot.report,
-                        radioObserved = snapshot.radio,
-                        networkObserved = snapshot.network,
-                        powerSummary = snapshot.power,
-                        message = "状态已刷新"
-                    )
+                    showSnapshot(snapshot)
                 }
                 .onFailure {
                     mutableState.value = mutableState.value.operationFailed("刷新失败：$it")
@@ -122,10 +139,23 @@ class GuardViewModel(
 
     fun close() = scope.cancel()
 
+    private fun showSnapshot(snapshot: GuardSnapshot) {
+        mutableState.value = GuardUiState(
+            savedDesired = snapshot.desired,
+            editedDesired = snapshot.desired,
+            busy = false,
+            lastReport = snapshot.report,
+            radioObserved = snapshot.radio,
+            networkObserved = snapshot.network,
+            powerSummary = snapshot.power,
+            message = "状态已刷新"
+        )
+    }
+
     private fun readSnapshot(): GuardSnapshot {
         val desired = store.loadDesired()
         val report = store.loadLastReport()
-        val radio = RadioController(SystemProcessTransport()).readState().describe()
+        val radio = RadioController(RootChannelTransport()).readStateResult().format()
         val network = if (desired.networkBlocked) {
             val uids = PackageDjiUidResolver(context).resolveUids()
             NetworkController(RootChannelTransport()).readStatus(uids).format()

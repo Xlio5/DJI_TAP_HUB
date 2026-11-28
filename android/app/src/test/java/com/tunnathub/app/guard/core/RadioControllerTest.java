@@ -11,7 +11,7 @@ import static org.junit.Assert.assertTrue;
 public final class RadioControllerTest {
     @Test
     public void alreadyExportedIsSuccessWhenFinalStateIsOff() {
-        FakeProcessTransport transport = new FakeProcessTransport("0");
+        FakeRootTransport transport = new FakeRootTransport("0");
         CommandResult result = new RadioController(transport).setDisabled(true);
         assertTrue(result.format(), result.isSuccess());
         assertTrue(transport.joinedCommands().contains("gpio353/value"));
@@ -19,21 +19,39 @@ public final class RadioControllerTest {
 
     @Test
     public void commandSuccessDoesNotHideWrongFinalValue() {
-        FakeProcessTransport transport = new FakeProcessTransport("1");
+        FakeRootTransport transport = new FakeRootTransport("1");
         CommandResult result = new RadioController(transport).setDisabled(true);
         assertFalse(result.isSuccess());
     }
 
-    private static final class FakeProcessTransport implements ProcessTransport {
+    @Test
+    public void unavailableRootDoesNotExecuteAnyRadioCommand() {
+        FakeRootTransport transport = new FakeRootTransport("0");
+        transport.ready = false;
+
+        CommandResult result = new RadioController(transport).setDisabled(true);
+
+        assertFalse(result.isSuccess());
+        assertTrue(transport.commands.isEmpty());
+    }
+
+    private static final class FakeRootTransport implements RootTransport {
         private final String finalValue;
         private final List<String> commands = new ArrayList<>();
+        private boolean ready = true;
 
-        private FakeProcessTransport(String finalValue) {
+        private FakeRootTransport(String finalValue) {
             this.finalValue = finalValue;
         }
 
         @Override
-        public CommandResult run(List<String> argv, String stdin, long timeoutMs) {
+        public CommandResult ensureReady(long timeoutMs) {
+            return ready ? CommandResult.success("ready", "uid=0")
+                    : CommandResult.failure("ready", 1, "not root");
+        }
+
+        @Override
+        public CommandResult run(String[] argv, long timeoutMs) {
             String command = String.join(" ", argv);
             commands.add(command);
             if (command.contains("drivers/dji-devices/unbind")) {
@@ -55,6 +73,12 @@ public final class RadioControllerTest {
                 return CommandResult.success(command, finalValue + "\n");
             }
             return CommandResult.success(command, "ok");
+        }
+
+        @Override
+        public CommandResult runTrustedScript(String script, long timeoutMs) {
+            commands.add(script);
+            return CommandResult.success("script", "ok");
         }
 
         private String joinedCommands() {
