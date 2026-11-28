@@ -7,24 +7,32 @@ import com.tunnathub.app.guard.model.GuardRunReport
 import com.tunnathub.app.guard.model.NetworkResult
 import com.tunnathub.app.guard.model.RadioResult
 
-class GuardPreferences(private val preferences: SharedPreferences) {
+interface GuardStateStore {
+    fun loadDesired(): GuardDesiredState
+    fun saveDesired(desired: GuardDesiredState)
+    fun loadLastReport(): GuardRunReport?
+    fun saveLastReport(report: GuardRunReport)
+}
+
+class GuardPreferences(private val preferences: SharedPreferences) : GuardStateStore {
     constructor(context: Context) : this(
         context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
     )
 
-    fun loadDesired(): GuardDesiredState = GuardDesiredState(
+    override fun loadDesired(): GuardDesiredState = GuardDesiredState(
         radioDisabled = preferences.getBoolean(KEY_RADIO_DISABLED, false),
         networkBlocked = preferences.getBoolean(KEY_NETWORK_BLOCKED, false)
     )
 
-    fun saveDesired(desired: GuardDesiredState) {
-        preferences.edit()
+    override fun saveDesired(desired: GuardDesiredState) {
+        val saved = preferences.edit()
             .putBoolean(KEY_RADIO_DISABLED, desired.radioDisabled)
             .putBoolean(KEY_NETWORK_BLOCKED, desired.networkBlocked)
-            .apply()
+            .commit()
+        check(saved) { "无法持久化 RC Guard 设置" }
     }
 
-    fun loadLastReport(): GuardRunReport? {
+    override fun loadLastReport(): GuardRunReport? {
         if (!REPORT_KEYS.all(preferences::contains)) return null
 
         return GuardRunReport(
@@ -41,7 +49,7 @@ class GuardPreferences(private val preferences: SharedPreferences) {
         )
     }
 
-    fun saveLastReport(report: GuardRunReport) {
+    override fun saveLastReport(report: GuardRunReport) {
         preferences.edit()
             .putString(KEY_REPORT_TRIGGER, report.trigger)
             .putLong(KEY_REPORT_STARTED_AT, report.startedAtEpochMs)

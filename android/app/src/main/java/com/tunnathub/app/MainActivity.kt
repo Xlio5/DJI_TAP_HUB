@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.tunnathub.app.BuildConfig
 import com.tunnathub.app.service.TunNatVpnService
+import com.tunnathub.app.guard.ui.GuardPanel
 import com.tunnathub.app.usb.UsbBridge
 import com.tunnathub.app.usb.UsbPermAutoApprover
 import com.tunnathub.app.util.AppLog
@@ -2141,6 +2142,11 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                         Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0F172A)) {
                             Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(16.dp)) {
                                 @Composable fun SectionHdr(t: String) { Text(t, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8), modifier = Modifier.padding(bottom = 6.dp)) }
+
+                                GuardPanel()
+                                Spacer(Modifier.height(12.dp))
+                                HorizontalDivider(color = Color(0xFF1E293B))
+                                Spacer(Modifier.height(12.dp))
 
                                 // ELRS 参数配置入口 (Lua 脚本驱动)
                                 SectionHdr("ELRS 参数")

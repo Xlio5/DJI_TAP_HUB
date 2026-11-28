@@ -12,8 +12,8 @@ android {
         applicationId = "com.tunnathub.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 128
-        versionName = "1.6.98"
+        versionCode = 129
+        versionName = "1.6.99"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -49,8 +49,13 @@ public final class NetworkController implements NetworkControl {
         if (!ipv6.isSuccess()) {
             return rollbackAfterInstallFailure(ipv6);
         }
+        CommandResult verified = readStatusLocked(uids);
+        if (!verified.isSuccess()) {
+            return rollbackAfterInstallFailure(verified);
+        }
         return CommandResult.success("Block all DJI public network",
-                "IPv4 and IPv6 rules installed for " + uids.size() + " UIDs: " + uids);
+                "IPv4 and IPv6 rules installed and observed for "
+                        + uids.size() + " UIDs: " + uids + "\n" + verified.getOutput());
     }
 
     public CommandResult readStatus(Collection<Integer> requestedUids) {

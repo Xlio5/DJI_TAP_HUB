@@ -8,6 +8,7 @@ import com.tunnathub.app.guard.model.RadioResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.Assert.fail
 
 class GuardPreferencesTest {
     @Test
@@ -44,9 +45,21 @@ class GuardPreferencesTest {
         assertEquals(false, preferences.loadLastReport()?.radioResult?.success)
         assertEquals(true, preferences.loadLastReport()?.networkResult?.success)
     }
+
+    @Test
+    fun failedDesiredCommitIsReported() {
+        val preferences = GuardPreferences(InMemorySharedPreferences(commitSucceeds = false))
+
+        try {
+            preferences.saveDesired(GuardDesiredState(radioDisabled = true, networkBlocked = true))
+            fail("saveDesired must report a failed durable commit")
+        } catch (expected: IllegalStateException) {
+            assertEquals("无法持久化 RC Guard 设置", expected.message)
+        }
+    }
 }
 
-private class InMemorySharedPreferences : SharedPreferences {
+private class InMemorySharedPreferences(private val commitSucceeds: Boolean = true) : SharedPreferences {
     private val values = mutableMapOf<String, Any?>()
 
     override fun getAll(): MutableMap<String, *> = values.toMutableMap()
@@ -69,13 +82,16 @@ private class InMemorySharedPreferences : SharedPreferences {
 
     override fun contains(key: String): Boolean = values.containsKey(key)
 
-    override fun edit(): SharedPreferences.Editor = Editor(values)
+    override fun edit(): SharedPreferences.Editor = Editor(values, commitSucceeds)
 
     override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
 
     override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
 
-    private class Editor(private val values: MutableMap<String, Any?>) : SharedPreferences.Editor {
+    private class Editor(
+        private val values: MutableMap<String, Any?>,
+        private val commitSucceeds: Boolean
+    ) : SharedPreferences.Editor {
         private val updates = mutableMapOf<String, Any?>()
         private val removals = mutableSetOf<String>()
         private var clearRequested = false
@@ -113,6 +129,7 @@ private class InMemorySharedPreferences : SharedPreferences {
         }
 
         override fun commit(): Boolean {
+            if (!commitSucceeds) return false
             applyChanges()
             return true
         }

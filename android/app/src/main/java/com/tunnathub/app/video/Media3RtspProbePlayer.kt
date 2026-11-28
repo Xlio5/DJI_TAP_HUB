@@ -9,9 +9,11 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.common.util.UnstableApi
 import com.tunnathub.app.util.AppLog
 import org.easydarwin.video.RtspPlayerSession
 
+@androidx.annotation.OptIn(UnstableApi::class)
 class Media3RtspProbePlayer(
     context: Context,
     private val surface: Surface,

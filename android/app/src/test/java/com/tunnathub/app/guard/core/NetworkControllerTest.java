@@ -38,6 +38,8 @@ public final class NetworkControllerTest {
         assertTrue(commands.contains("--uid-owner 1000 -j RCGUARD_DJI4"));
         assertTrue(commands.contains("--uid-owner 10110 -j RCGUARD_DJI4"));
         assertTrue(commands.contains("--uid-owner 0 -j RCGUARD_DJI6"));
+        assertTrue(commands.contains("-L RCGUARD_DJI4 -n -v -x"));
+        assertTrue(commands.contains("-L RCGUARD_DJI6 -n -v -x"));
     }
 
     @Test
@@ -185,6 +187,18 @@ public final class NetworkControllerTest {
         public CommandResult run(String[] command, long timeoutMs) {
             commands.add(command);
             String text = String.join(" ", command);
+            if (text.startsWith("/system/bin/iptables -D OUTPUT ")) {
+                ipv4Rules = removeRule(ipv4Rules, text, "/system/bin/iptables -D OUTPUT ");
+            }
+            if (text.startsWith("/system/bin/ip6tables -D OUTPUT ")) {
+                ipv6Rules = removeRule(ipv6Rules, text, "/system/bin/ip6tables -D OUTPUT ");
+            }
+            if (text.startsWith("/system/bin/iptables -I OUTPUT 1 ")) {
+                ipv4Rules += "-A OUTPUT " + text.substring("/system/bin/iptables -I OUTPUT 1 ".length()) + "\n";
+            }
+            if (text.startsWith("/system/bin/ip6tables -I OUTPUT 1 ")) {
+                ipv6Rules += "-A OUTPUT " + text.substring("/system/bin/ip6tables -I OUTPUT 1 ".length()) + "\n";
+            }
             if (text.equals("/system/bin/iptables -S OUTPUT")) {
                 return CommandResult.success(text, ipv4Rules);
             }
@@ -195,6 +209,11 @@ public final class NetworkControllerTest {
                 return CommandResult.failure(text, 1, "forced failure");
             }
             return CommandResult.success(text, "ok");
+        }
+
+        private static String removeRule(String rules, String command, String prefix) {
+            String target = "-A OUTPUT " + command.substring(prefix.length()) + "\n";
+            return rules.replace(target, "");
         }
 
         private String joinedCommands() {

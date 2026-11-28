@@ -15,6 +15,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.util.Log
 import com.tunnathub.app.service.TunNatVpnService
+import com.tunnathub.app.guard.runtime.GuardScheduler
 
 class BootReceiver : BroadcastReceiver() {
 
@@ -26,6 +27,8 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> {
+                runCatching { GuardScheduler.onBoot(context.applicationContext) }
+                    .onFailure { Log.e(TAG, "RC Guard 开机调度失败，继续原 VPN/USB 流程", it) }
                 Log.i(TAG, "设备启动完成，准备启动 VPN")
                 startVpnIfUsbReady(context.applicationContext, pending)
             }
