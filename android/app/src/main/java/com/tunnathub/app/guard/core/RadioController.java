@@ -5,6 +5,7 @@ public final class RadioController implements RadioControl {
     private static final String DRIVER = "/sys/bus/platform/drivers/dji-devices";
     private static final String DEVICE = DRIVER + "/soc:dji_devices";
     private static final String GPIO = "/sys/class/gpio/gpio353";
+    private static final String RADIO_HELPER = "/data/local/tmp/rcguard_radio.sh";
     private static final long TIMEOUT_MS = 4_000L;
 
     private static final long ROOT_READY_TIMEOUT_MS = 10_000L;
@@ -19,19 +20,9 @@ public final class RadioController implements RadioControl {
         if (!ready.isSuccess()) {
             return ready;
         }
-        if (disabled) {
-            dd(DRIVER + "/unbind", "soc:dji_devices");
-            dd("/sys/class/gpio/export", "353");
-            dd(GPIO + "/direction", "out");
-            dd(GPIO + "/value", "0");
-        } else {
-            RadioState before = readState();
-            if (before.isGpioExported()) {
-                dd(GPIO + "/value", "1");
-                dd("/sys/class/gpio/unexport", "353");
-            }
-            dd(DRIVER + "/bind", "soc:dji_devices");
-        }
+        CommandResult operation = transport.run(
+                new String[]{RADIO_HELPER, disabled ? "disable" : "enable"}, TIMEOUT_MS);
+        if (!operation.isSuccess()) return operation;
 
         RadioState state = readStateUnchecked();
         boolean success = disabled ? state.isDisabled() : state.isEnabled();
@@ -48,8 +39,7 @@ public final class RadioController implements RadioControl {
     public CommandResult readStateResult() {
         CommandResult ready = transport.ensureReady(ROOT_READY_TIMEOUT_MS);
         if (!ready.isSuccess()) return ready;
-        RadioState state = readStateUnchecked();
-        return CommandResult.success("Observe radio state", state.describe());
+        return transport.run(new String[]{RADIO_HELPER, "status"}, TIMEOUT_MS);
     }
 
     private RadioState readStateUnchecked() {
@@ -62,12 +52,6 @@ public final class RadioController implements RadioControl {
         }
         boolean bound = exists(DEVICE);
         return new RadioState(exported, direction, value, bound);
-    }
-
-    private CommandResult dd(String path, String value) {
-        return transport.runTrustedScript(
-                TOYBOX + " printf %s " + value + " | " + TOYBOX + " dd of=" + path,
-                TIMEOUT_MS);
     }
 
     private CommandResult cat(String path) {
