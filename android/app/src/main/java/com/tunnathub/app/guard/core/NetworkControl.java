@@ -6,4 +6,3 @@ public interface NetworkControl {
     CommandResult setBlocked(Collection<Integer> uids, boolean blocked);
 }
 
-

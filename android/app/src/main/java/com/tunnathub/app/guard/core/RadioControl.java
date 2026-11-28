@@ -4,4 +4,3 @@ public interface RadioControl {
     CommandResult setDisabled(boolean disabled);
 }
 
-

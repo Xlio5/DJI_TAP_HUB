@@ -6,4 +6,3 @@ public interface ProcessTransport {
     CommandResult run(List<String> argv, String stdin, long timeoutMs);
 }
 
-

@@ -6,4 +6,3 @@ public interface DjiUidResolver {
     SortedSet<Integer> resolveUids();
 }
 
-

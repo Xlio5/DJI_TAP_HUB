@@ -6,4 +6,3 @@ public interface RootTransport {
     CommandResult run(String[] command, long timeoutMs);
 }
 
-
