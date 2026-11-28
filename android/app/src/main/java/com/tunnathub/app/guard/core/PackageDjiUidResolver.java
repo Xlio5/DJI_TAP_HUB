@@ -43,4 +43,3 @@ public final class PackageDjiUidResolver implements DjiUidResolver {
         return Collections.unmodifiableSortedSet(uids);
     }
 }
-

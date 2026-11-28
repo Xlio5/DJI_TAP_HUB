@@ -167,4 +167,3 @@ public final class RootChannelTransport implements RootTransport {
         return output.toString("UTF-8");
     }
 }
-

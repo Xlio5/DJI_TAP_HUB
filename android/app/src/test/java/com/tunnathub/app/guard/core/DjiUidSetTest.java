@@ -28,4 +28,3 @@ public final class DjiUidSetTest {
                 new PackageIdentity("com.dji.bad", -1)));
     }
 }
-

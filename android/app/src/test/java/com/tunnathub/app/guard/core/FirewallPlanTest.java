@@ -89,4 +89,3 @@ public final class FirewallPlanTest {
         return count;
     }
 }
-

@@ -41,4 +41,3 @@ public final class CommandResult {
         return description + "\nrc=" + exitCode + "\n" + output.trim();
     }
 }
-

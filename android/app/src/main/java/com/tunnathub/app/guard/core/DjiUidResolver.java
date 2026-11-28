@@ -5,4 +5,3 @@ import java.util.SortedSet;
 public interface DjiUidResolver {
     SortedSet<Integer> resolveUids();
 }
-

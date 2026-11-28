@@ -40,4 +40,3 @@ public final class SystemProcessTransport implements ProcessTransport {
         return output.toString("UTF-8");
     }
 }
-

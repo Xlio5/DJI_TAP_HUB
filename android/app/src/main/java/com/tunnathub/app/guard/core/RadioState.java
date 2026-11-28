@@ -32,4 +32,3 @@ public final class RadioState {
                 + ", driverBound=" + driverBound;
     }
 }
-

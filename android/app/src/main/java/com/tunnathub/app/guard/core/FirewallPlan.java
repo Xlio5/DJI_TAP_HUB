@@ -128,4 +128,3 @@ public final class FirewallPlan {
         return arguments;
     }
 }
-
