@@ -71,7 +71,9 @@ public final class PowerTelemetry {
         String power = voltageMicrovolts == null || currentMicroamps == null ? "--W"
                 : String.format(Locale.CHINA, "%.2fW",
                 (double) voltageMicrovolts * currentMicroamps / 1_000_000_000_000d);
-        return voltage + "  " + current + "  " + power;
+        String temperature = temperatureDeciCelsius == null ? "--°C"
+                : String.format(Locale.CHINA, "%.1f°C", temperatureDeciCelsius / 10d);
+        return voltage + "  " + current + "  " + power + "  " + temperature;
     }
 
     public String temperatureText() {

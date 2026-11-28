@@ -20,7 +20,7 @@ public final class PowerTelemetryReaderTest {
         assertEquals("7.883 V", value.voltageText());
         assertEquals("-0.158 A", value.currentText());
         assertEquals("-1.25 W", value.powerText());
-        assertEquals("7.883V  -0.158A  -1.25W", value.statusBarText());
+        assertEquals("7.883V  -0.158A  -1.25W  24.7°C", value.statusBarText());
         assertEquals("24.7 °C", value.temperatureText());
         assertEquals("电流", value.currentLabelText());
         assertEquals("功率", value.powerLabelText());
@@ -45,7 +45,7 @@ public final class PowerTelemetryReaderTest {
 
         assertEquals("暂不可用", value.currentText());
         assertEquals("暂不可用", value.powerText());
-        assertEquals("7.883V  --A  --W", value.statusBarText());
+        assertEquals("7.883V  --A  --W  24.7°C", value.statusBarText());
         assertEquals("7.883 V", value.voltageText());
         assertEquals("24.7 °C", value.temperatureText());
     }
@@ -59,6 +59,14 @@ public final class PowerTelemetryReaderTest {
         assertEquals("暂不可用", value.voltageText());
         assertEquals("暂不可用", value.powerText());
         assertEquals("-0.158 A", value.currentText());
+    }
+
+    @Test
+    public void missingTemperatureUsesCompactPlaceholderInStatusBar() {
+        PowerTelemetry value = new PowerTelemetryReader(
+                completeSource().fail("temp")).read();
+
+        assertEquals("7.883V  -0.158A  -1.25W  --°C", value.statusBarText());
     }
 
     private static FakeSource completeSource() {

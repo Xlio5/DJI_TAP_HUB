@@ -67,14 +67,14 @@ public final class PowerOverlayAccessibilityService extends AccessibilityService
     private void addPowerOverlay() {
         windowManager = getSystemService(WindowManager.class);
         TextView view = new TextView(this);
-        view.setText("--V  --A  --W");
+        view.setText("--V  --A  --W  --°C");
         view.setTextColor(Color.WHITE);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         view.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         view.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         view.setSingleLine(true);
         view.setShadowLayer(dp(1f), 0f, 0f, Color.BLACK);
-        view.setContentDescription("电压、电流和功率");
+        view.setContentDescription("电压、电流、功率和温度");
 
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
