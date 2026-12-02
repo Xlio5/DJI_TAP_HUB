@@ -2,6 +2,8 @@
 
 [架构文档](docs/architecture.md) | [开始使用](docs/getting-started.md) | [通信协议](docs/protocol.md) | [故障排查](docs/troubleshooting.md)
 
+RC701 射频控制、公网阻断和电源悬浮显示的部署步骤见 [RC Guard 部署与复现](docs/RC_Guard_部署与复现.md)，配套脚本为 `android/device/deploy-rcguard.ps1`。
+
 TUN NAT Hub 用于连接 Android 遥控终端与 Linux/V3s USB 设备，并通过 Android `VpnService` 访问真实局域网。USB 链路承载封装后的 IP 数据；Linux 端还可通过网络 ADB 获取 DJI 遥控输入，将 `getevent` 摇杆轴与 `40007` 端口按键数据融合，再输出 RCMSG、CRSF 或 SBUS。
 
 本项目是独立的社区项目，与 DJI、Google、GStreamer 及相关硬件厂商不存在隶属或背书关系。

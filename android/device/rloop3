@@ -1,0 +1,16 @@
+#!/system/bin/sh
+# Commands use argv expansion; shell operators inside the command are not evaluated.
+CMD=/data/local/tmp/rcmd
+OUT=/data/local/tmp/rout
+cd /data/local/tmp || exit 1
+while :; do
+  if [ -s "$CMD" ]; then
+    c=$(cat "$CMD")
+    : > "$CMD"
+    if [ -n "$c" ]; then
+      $c > "$OUT" 2>&1
+      echo "[rc=$?]" >> "$OUT"
+    fi
+  fi
+  sleep 0.2
+done
