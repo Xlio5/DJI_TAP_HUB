@@ -45,6 +45,7 @@ target_link_libraries(usb_tund PRIVATE
 # apiRcOutput 依赖 rc_map (通道映射名 + 源解析), 必须链接
 add_executable(web_server
     src/web_server.cpp
+    src/rc_status_led.cpp
     src/rc_map.c
     src/rc_input_mode.cpp
 )

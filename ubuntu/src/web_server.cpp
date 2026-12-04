@@ -41,6 +41,11 @@ extern "C" {
 #include "rc_map.h"
 }
 #include "rc_input_mode.h"
+#include "rc_status_led.h"
+
+static GpioCdevLed g_pwrEn(166, "/dev/gpiochip0", false);
+static bool g_pwrReady = false;
+static bool g_pwrEnabled = false;
 
 // ═══════════════════════════════════════════════════════════════
 // 常量
@@ -199,6 +204,7 @@ struct Camera {
 };
 
 struct Config {
+    bool pwrAutoOn = false;
     std::string rtspUrl = "rtsp://192.168.144.31:554/stream1";
     std::string lanSubnet = "192.168.144.0/24";
     std::string tunSubnet = "192.168.144.0/24";
@@ -357,6 +363,7 @@ static Config loadConfig(bool* outChanged = nullptr) {
     if (got != (ssize_t)len) return cfg;   // H: 读不满 → 配置损坏, 用默认
     buf[len] = '\0';
     std::string json(buf.data(), len);
+    cfg.pwrAutoOn = jsonVal(json, "pwr_auto_on") == "true";
 
     auto v = jsonStr(json, "rtsp_url");
     if (!v.empty()) cfg.rtspUrl = v;
@@ -463,6 +470,7 @@ static bool saveConfig(const Config& cfg) {
     // Write config to SPI Flash @0xFD000 (persistent across reboots)
     std::stringstream ss;
     ss << "{\n";
+    ss << "  \"pwr_auto_on\": " << (cfg.pwrAutoOn ? "true" : "false") << ",\n";
     ss << "  \"rtsp_url\": \"" << cfg.rtspUrl << "\",\n";
     ss << "  \"lan_subnet\": \"" << cfg.lanSubnet << "\",\n";
     ss << "  \"tun_subnet\": \"" << cfg.tunSubnet << "\",\n";
@@ -1244,6 +1252,12 @@ static Response handleRequest(const Request& req) {
             resp.body = apiSystem();
         } else if (p == "/api/config") {
             resp.body = apiConfig();
+        } else if (p == "/api/power") {
+            JsonObj obj;
+            obj.pair("auto_on", JsonValue::boolean(loadConfig().pwrAutoOn));
+            obj.pair("enabled", JsonValue::boolean(g_pwrEnabled));
+            obj.pair("ready", JsonValue::boolean(g_pwrReady));
+            resp.body = obj.done();
         } else if (p == "/api/network") {
             resp.contentType = "text/plain; charset=utf-8";
             resp.body = apiNetwork();
@@ -1325,6 +1339,30 @@ static Response handleRequest(const Request& req) {
             JsonObj obj;
             obj.pair("ok", JsonValue::boolean(ok));
             resp.body = obj.done();
+        } else if (p == "/api/power") {
+            const auto automatic = jsonVal(req.body, "auto_on");
+            const auto enabled = jsonVal(req.body, "enabled");
+            if ((automatic.empty() && enabled.empty()) ||
+                (!automatic.empty() && automatic != "true" && automatic != "false") ||
+                (!enabled.empty() && enabled != "true" && enabled != "false")) {
+                resp.code = 400;
+                resp.body = R"({"ok":false,"error":"expected boolean auto_on or enabled"})";
+            } else if (!g_pwrReady) {
+                resp.code = 503;
+                resp.body = R"({"ok":false,"error":"PF6 PWR_EN unavailable"})";
+            } else {
+                bool ok = true;
+                if (!automatic.empty() && cfg.pwrAutoOn != (automatic == "true")) {
+                    cfg.pwrAutoOn = automatic == "true";
+                    ok = saveConfig(cfg);
+                }
+                if (ok && !enabled.empty()) {
+                    ok = g_pwrEn.write_lit(enabled == "true");
+                    if (ok) g_pwrEnabled = enabled == "true";
+                }
+                resp.code = ok ? 200 : 500;
+                resp.body = ok ? R"({"ok":true})" : R"({"ok":false,"error":"power write or config save failed"})";
+            }
         } else if (p == "/api/config/save") {
             auto v = jsonStr(req.body, "rtsp_url");
             if (!v.empty()) cfg.rtspUrl = v;
@@ -1777,6 +1815,9 @@ static void handleFirmwareUpload(int fd) {
 }
 
 int main() {
+    // Request PF6 as an output with initial low in the same GPIO ioctl.
+    g_pwrReady = g_pwrEn.initialize();
+    if (!g_pwrReady) std::cerr << "[PWR_EN] PF6 unavailable: " << strerror(errno) << std::endl;
     // 检测 LAN 网口名
     g_lanIface = detectLanIface();
     std::cout << "[web_server] LAN 网口: " << g_lanIface << std::endl;
@@ -1784,6 +1825,10 @@ int main() {
     // 加载配置 + 应用已有转发规则
     bool cfgChanged = false;
     Config cfg = loadConfig(&cfgChanged);
+    if (g_pwrReady && cfg.pwrAutoOn) {
+        if (g_pwrEn.write_lit(true)) g_pwrEnabled = true;
+        else std::cerr << "[PWR_EN] automatic enable failed: " << strerror(errno) << std::endl;
+    }
     // H-3: 只在配置实际变化时写 SPI, 避免每次启动无条件擦写 NOR flash (磨损寿命)
     if (cfgChanged) saveConfig(cfg);
     applyAllForwards(cfg);

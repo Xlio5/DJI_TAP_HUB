@@ -37,7 +37,8 @@ private:
 class GpioCdevLed {
 public:
     explicit GpioCdevLed(unsigned int line_offset = 194,
-                         std::string chip_path = "/dev/gpiochip0");
+                         std::string chip_path = "/dev/gpiochip0",
+                         bool active_low = true);
     ~GpioCdevLed();
 
     bool initialize();
@@ -46,6 +47,7 @@ public:
 
 private:
     unsigned int line_offset_;
+    bool active_low_;
     std::string chip_path_;
     int line_fd_ = -1;
     int last_value_ = -1;

@@ -2145,6 +2145,8 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
 
                                 GuardPanel()
                                 Spacer(Modifier.height(12.dp))
+                                PowerPanel()
+                                Spacer(Modifier.height(12.dp))
                                 HorizontalDivider(color = Color(0xFF1E293B))
                                 Spacer(Modifier.height(12.dp))
 

@@ -147,8 +147,8 @@ void SysfsGpioLed::shutdown()
     ready_ = false;
 }
 
-GpioCdevLed::GpioCdevLed(unsigned int line_offset, std::string chip_path)
-    : line_offset_(line_offset), chip_path_(std::move(chip_path))
+GpioCdevLed::GpioCdevLed(unsigned int line_offset, std::string chip_path, bool active_low)
+    : line_offset_(line_offset), active_low_(active_low), chip_path_(std::move(chip_path))
 {
 }
 
@@ -165,12 +165,12 @@ bool GpioCdevLed::initialize()
 
     GpioV2LineRequest request = {};
     request.offsets[0] = line_offset_;
-    std::strncpy(request.consumer, "dji_rc_status_led",
+    std::strncpy(request.consumer, active_low_ ? "dji_rc_status_led" : "PWR_EN",
                  sizeof(request.consumer) - 1);
     request.config.flags = kGpioV2LineFlagOutput;
     request.config.num_attrs = 1;
     request.config.attrs[0].attr.id = kGpioV2LineAttrIdOutputValues;
-    request.config.attrs[0].attr.values = 1;  // 高电平，LED 初始熄灭
+    request.config.attrs[0].attr.values = active_low_ ? 1 : 0;
     request.config.attrs[0].mask = 1;
     request.num_lines = 1;
 
@@ -181,14 +181,14 @@ bool GpioCdevLed::initialize()
     if (rc < 0 || request.fd < 0) return false;
 
     line_fd_ = request.fd;
-    last_value_ = 1;
+    last_value_ = active_low_ ? 1 : 0;
     return true;
 }
 
 bool GpioCdevLed::write_lit(bool lit)
 {
     if (line_fd_ < 0) return false;
-    const int value = RcStatusLed::active_low_value(lit);
+    const int value = active_low_ ? RcStatusLed::active_low_value(lit) : (lit ? 1 : 0);
     if (value == last_value_) return true;
 
     GpioV2LineValues values = {};
