@@ -7,11 +7,13 @@ private const val RC_CHANNEL_COUNT = 16
 /** App 侧 RC 输入源选择。 */
 enum class RcInputMode(val prefValue: String, val label: String) {
     ANDROID_FUSION("android_fusion", "安卓融合"),
+    ANDROID_HID("android_hid", "Android USB HID"),
     V3S_SERIAL("v3s_serial", "V3s 串口"),
     V3S_ADB("v3s_adb", "V3s ADB");
 
-    val usesAndroidFusion: Boolean get() = this == ANDROID_FUSION
-    val usesV3sRcMsg: Boolean get() = this != ANDROID_FUSION
+    val usesAndroidFusion: Boolean get() = this == ANDROID_FUSION || this == ANDROID_HID
+    val usesV3sRcMsg: Boolean get() = !usesAndroidFusion
+    val firmwareMode: String get() = if (this == ANDROID_HID) "android_fusion" else prefValue
 
     companion object {
         const val PREFS_NAME = "tun_nat_hub"
@@ -67,6 +69,8 @@ fun rcTopStatusText(
             "dji_rc online $rcType  V3s ADB · rcmsg ${formatRcHz(v3sRcMsgHz)}"
         RcInputMode.ANDROID_FUSION ->
             "dji_rc online $rcType  getevent ${formatRcHz(geteventHz)} · 40007 ${formatRcHz(p40007Hz)}"
+        RcInputMode.ANDROID_HID ->
+            "dji_rc online $rcType  HID ${formatRcHz(geteventHz)} · 40007 ${formatRcHz(p40007Hz)}"
     }
 }
 

@@ -35,6 +35,7 @@ import com.tunnathub.app.R
 import com.tunnathub.app.RcInputMode
 import com.tunnathub.app.RcMsg
 import com.tunnathub.app.rc.AdbGetEventReader
+import com.tunnathub.app.rc.UsbHidRcReader
 import com.tunnathub.app.rc.Port40007RcReader
 import com.tunnathub.app.rc.RcFusionRuntime
 import com.tunnathub.app.rc.RcMsgTransport
@@ -608,8 +609,12 @@ class TunNatVpnService : VpnService() {
                     val transport = RcMsgTransport(socket, onLocalData = { data ->
                         fusedRcDataState.value = data
                     })
+                    val activeInputMode = RcInputMode.fromPreferences(applicationContext)
                     val runtime = RcFusionRuntime(
                         geteventReaderFactory = { onSample ->
+                            if (activeInputMode == RcInputMode.ANDROID_HID) {
+                                UsbHidRcReader(applicationContext, onSample)
+                            } else {
                             // getevent 高频源: Shizuku App 装着 → 始终用 Shizuku reader (内部自检未就绪重试,
                             // 等绑定/授权就绪自动恢复); 未装 Shizuku → adb 回退 (通常读不到, 仅尝试)。
                             val shizukuInstalled = try {
@@ -624,6 +629,7 @@ class TunNatVpnService : VpnService() {
                             } else {
                                 AppLog.i("RcFusion", "getevent reader: adb(回退)")
                                 AdbGetEventReader(context = applicationContext, onSample = onSample)
+                            }
                             }
                         },
                         port40007ReaderFactory = { onSample ->
@@ -646,7 +652,7 @@ class TunNatVpnService : VpnService() {
                             rcFusionRestartRequested = false
                             break
                         }
-                        if (!RcInputMode.fromPreferences(applicationContext).usesAndroidFusion) {
+                        if (RcInputMode.fromPreferences(applicationContext) != activeInputMode) {
                             break
                         }
                         delay(1000L)

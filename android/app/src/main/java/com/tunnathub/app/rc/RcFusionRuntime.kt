@@ -84,7 +84,7 @@ class RcFusionRuntime(
                             RcFusionEngine.shouldPublish(lastPublishMs, now, publishIntervalMs)) {
                             transport.publish(
                                 fused,
-                                RcFusionEngine.isFresh(ge, now, RcFusionEngine.GETEVENT_FRESH_MS),
+                                RcFusionEngine.isFresh(ge, now, RcFusionEngine.primaryFreshMs(ge)),
                                 RcFusionEngine.isFresh(p4, now, RcFusionEngine.PORT40007_FRESH_MS)
                             )
                             lastPublishMs = now

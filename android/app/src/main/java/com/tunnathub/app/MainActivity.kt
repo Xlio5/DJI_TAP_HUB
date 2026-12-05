@@ -769,7 +769,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
     }
 
     LaunchedEffect(serviceFusedRcData, rcInputMode) {
-        if (rcInputMode == RcInputMode.ANDROID_FUSION) {
+        if (rcInputMode.usesAndroidFusion) {
             serviceFusedRcData?.let { applyRcData(it, "RC-FUSION") }
         }
     }
@@ -910,7 +910,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                 }
                 val v3sMode = Regex("\"rc_input_mode\"\\s*:\\s*\"([^\"]+)\"")
                     .find(text)?.groupValues?.get(1)?.let(RcInputMode::fromPref)
-                if (v3sMode != null && v3sMode != rcInputMode) {
+                if (v3sMode != null && v3sMode.prefValue != rcInputMode.firmwareMode) {
                     rcInputMode = v3sMode
                     prefs.edit().putString(RcInputMode.PREF_KEY, v3sMode.prefValue).apply()
                     TunNatVpnService.requestRcFusionRestart()
@@ -2177,6 +2177,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                 Text(
                                     when (rcInputMode) {
                                         RcInputMode.ANDROID_FUSION -> "Android 本地融合 getevent + 40007，CH1-6 即时，本地发布给 V3s。"
+                                        RcInputMode.ANDROID_HID -> "内置 USB HID 六轴（需 USB 授权，无需 root/ADB），40007 提供按键。会接管 HID 接口，请勿同时使用其他 HID 采集 App。"
                                         RcInputMode.V3S_SERIAL -> "DJI 串口 → V3s → rcmsg → App。"
                                         RcInputMode.V3S_ADB -> "V3s 通过网络 ADB getevent 获取摇杆，再用 rcmsg 回传 App。"
                                     },
@@ -2197,7 +2198,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                                 if (mode == RcInputMode.ANDROID_FUSION) {
                                                     (ctx as? MainActivity)?.ensureShizukuPermission()
                                                 }
-                                                apiPost("/api/rc/input", "{\"mode\":\"${mode.prefValue}\"}") { ok ->
+                                                apiPost("/api/rc/input", "{\"mode\":\"${mode.firmwareMode}\"}") { ok ->
                                                     if (ok) {
                                                         AppLog.i("RcInput", "V3s 输入链路切换: ${mode.prefValue}")
                                                     } else {

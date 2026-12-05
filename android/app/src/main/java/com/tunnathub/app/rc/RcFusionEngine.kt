@@ -26,7 +26,7 @@ object RcFusionEngine {
 
     @JvmStatic
     fun fuse(getevent: RcInputSample?, port40007: RcInputSample?, nowMs: Long): RcInputSample {
-        val geFresh = isFresh(getevent, nowMs, GETEVENT_FRESH_MS)
+        val geFresh = isFresh(getevent, nowMs, primaryFreshMs(getevent))
         val p4Fresh = isFresh(port40007, nowMs, PORT40007_FRESH_MS)
         val ge = getevent.takeIf { geFresh }
         val base = port40007.takeIf { p4Fresh }
@@ -39,8 +39,8 @@ object RcFusionEngine {
         }
         return RcInputSample.complete(
             source = when {
-                geFresh && p4Fresh -> "getevent+40007"
-                geFresh -> "getevent"
+                geFresh && p4Fresh -> if (ge?.source == "usb-hid") "usb-hid+40007" else "getevent+40007"
+                geFresh -> if (ge?.source == "usb-hid") "usb-hid" else "getevent"
                 p4Fresh -> "40007"
                 else -> "none"
             },
@@ -62,8 +62,8 @@ object RcFusionEngine {
             dial = base?.dial ?: 0,
             mode = base?.mode ?: "?",
             // ── REC/SHOT: getevent 新鲜时整体覆盖 (对齐 V3s: out->rec = ge->rec) ──
-            shot = if (geFresh) (getevent?.shot ?: 0) else (base?.shot ?: 0),
-            rec = if (geFresh) (getevent?.rec ?: 0) else (base?.rec ?: 0),
+            shot = if (geFresh && ge?.source != "usb-hid") (ge?.shot ?: 0) else (base?.shot ?: 0),
+            rec = if (geFresh && ge?.source != "usb-hid") (ge?.rec ?: 0) else (base?.rec ?: 0),
             // ── L1~R3: OR 合并 (对齐 V3s: out->l1 = out->l1 || ge->l1) ──
             l1 = (base?.l1 ?: 0) or (ge?.l1 ?: 0),
             l2 = (base?.l2 ?: 0) or (ge?.l2 ?: 0),
@@ -74,6 +74,9 @@ object RcFusionEngine {
             timestampMs = nowMs
         )
     }
+
+    @JvmStatic
+    fun primaryFreshMs(sample: RcInputSample?): Long = if (sample?.source == "usb-hid") 300L else GETEVENT_FRESH_MS
 
     @JvmStatic
     fun shouldPublish(lastPublishMs: Long, nowMs: Long, intervalMs: Long = 20L): Boolean =
