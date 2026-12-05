@@ -50,7 +50,7 @@ static bool g_pwrEnabled = false;
 // ═══════════════════════════════════════════════════════════════
 // 常量
 // ═══════════════════════════════════════════════════════════════
-#define VERSION     "1.6.90"   // 固件版本 — 长按锁存阈值 1s -> 0.8s (RTH)
+#define VERSION     "1.6.91-pwr-en"   // PF6 external transmitter power control
 constexpr int    PORT       = 8080;
 constexpr int    BUF_SZ     = 8192;
 constexpr int    MAX_CLI    = 8;
