@@ -10,7 +10,8 @@ import java.net.Socket
 class Port40007RcReader(
     private val packetSource: PacketSource,
     private val onSample: (RcInputSample) -> Unit,
-    private val nowMs: () -> Long = { System.currentTimeMillis() }
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val geteventOwnsCameraButtons: Boolean = true
 ) {
     interface PacketSource {
         fun readPacket(): ByteArray?
@@ -27,7 +28,7 @@ class Port40007RcReader(
             //   ① adb_rc_merge_40007_state()          -> AE 与 SPECIAL 帧合并
             //   ② adb_rc_strip_getevent_owned_buttons() -> rec/shot 归 getevent, 40007 侧置 0
             val merged = mergeFrames(lastState, incoming)
-            val stripped = stripGeteventOwnedButtons(merged)
+            val stripped = if (geteventOwnsCameraButtons) stripGeteventOwnedButtons(merged) else merged
             lastState = stripped
             onSample(stripped)
         }

@@ -633,7 +633,8 @@ class TunNatVpnService : VpnService() {
                             }
                         },
                         port40007ReaderFactory = { onSample ->
-                            Port40007RcReader(Tcp40007PacketSource(), onSample)
+                            Port40007RcReader(Tcp40007PacketSource(), onSample,
+                                geteventOwnsCameraButtons = activeInputMode != RcInputMode.ANDROID_HID)
                         },
                         transport = transport,
                         onError = { source, error ->
