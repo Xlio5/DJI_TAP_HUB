@@ -26,7 +26,18 @@ curl -X POST -H 'Content-Type: application/json' -d '{"enabled":false}' http://1
 
 ## 固件与实机验收
 
-需要更新 V3s 的 web_server 和 Android APK。部署前核对板级 PF6 没有接入或被设备树分配给 MMC/SD 等其他功能；本仓库没有对应板级 DTS/U-Boot 源码，未在此修改复位阶段的 pinmux 或电平。
+需要更新 V3s 的 web_server、Android APK，以及释放 PF6 的 DTB。板级基础 DTS 原先把 PF6 分配给 `usb0_id_det-gpios`；本次已在 dock DTS 中用 `/delete-property/` 移除该属性，USB 保持 `dr_mode = "peripheral"`。没有添加永久占用 PF6 的 gpio-hog。
+
+设备树源码位于 WSL Ubuntu-20.04 的 `/home/xlong/v3s/linux/arch/arm/boot/dts/allwinner/sun8i-v3s-licheepi-zero-dock.dts`。仓库补丁位于 `ubuntu/device-tree/0001-rc701-hub-release-pf6-pwr-en.patch`。在未应用修改的对应内核树中执行：
+
+```sh
+cd /home/xlong/v3s/linux
+patch --dry-run -p1 < /path/to/TUN_NAT_HUB/ubuntu/device-tree/0001-rc701-hub-release-pf6-pwr-en.patch
+patch -p1 < /path/to/TUN_NAT_HUB/ubuntu/device-tree/0001-rc701-hub-release-pf6-pwr-en.patch
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- allwinner/sun8i-v3s-licheepi-zero-dock.dtb -j4
+```
+
+2026-12-05 已编译并反编译检查 DTB：USB PHY 中无 `usb0_id_det-gpios`，USB OTG 仍为 peripheral。该产物 SHA-256：`f41cbcf7a86c8e7a050b4d6b02ec9235d04b6ac89e0bd9b0fb8890bb83658d92`。尚未烧录设备；设备必须加载新 DTB 后才能释放 PF6。该修改只释放 Linux 的引脚占用，未配置复位阶段的输出电平。
 
 1. 检查 gpiochip0 的 line offset 与 PF6 映射，并检查现有 PF6 pinmux/consumer。
 2. 用示波器确认初始化时低电平，手动模式下保持关闭；App 开启时为高电平，关闭时为低电平。

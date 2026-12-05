@@ -1,0 +1,14 @@
+--- a/arch/arm/boot/dts/allwinner/sun8i-v3s-licheepi-zero-dock.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-v3s-licheepi-zero-dock.dts
+@@ -167,3 +167,11 @@
+ &ohci {
+ 	status = "okay";
+ };
++
++/* PF6 belongs to the external video transmitter PWR_EN output.
++ * USB uses a fixed peripheral role; do not request PF6 as an ID input.
++ * Userspace owns the GPIO, so no gpio-hog may claim this line.
++ */
++&usbphy {
++	/delete-property/ usb0_id_det-gpios;
++};
