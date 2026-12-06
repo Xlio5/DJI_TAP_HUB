@@ -910,7 +910,12 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                 }
                 val v3sMode = Regex("\"rc_input_mode\"\\s*:\\s*\"([^\"]+)\"")
                     .find(text)?.groupValues?.get(1)?.let(RcInputMode::fromPref)
-                if (v3sMode != null && v3sMode.prefValue != rcInputMode.firmwareMode) {
+                if (v3sMode != null && rcInputMode == RcInputMode.ANDROID_HID &&
+                    v3sMode.prefValue != rcInputMode.firmwareMode) {
+                    apiPost("/api/rc/input", "{\"mode\":\"android_fusion\"}") { ok ->
+                        AppLog.i("RcInput", "HID 回传模式同步: $ok")
+                    }
+                } else if (v3sMode != null && v3sMode.prefValue != rcInputMode.firmwareMode) {
                     rcInputMode = v3sMode
                     prefs.edit().putString(RcInputMode.PREF_KEY, v3sMode.prefValue).apply()
                     TunNatVpnService.requestRcFusionRestart()
@@ -2201,6 +2206,8 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                                 apiPost("/api/rc/input", "{\"mode\":\"${mode.firmwareMode}\"}") { ok ->
                                                     if (ok) {
                                                         AppLog.i("RcInput", "V3s 输入链路切换: ${mode.prefValue}")
+                                                    } else if (mode == RcInputMode.ANDROID_HID) {
+                                                        AppLog.w("RcInput", "HID 本地模式已保留，等待 V3s 连通后同步")
                                                     } else {
                                                         rcInputMode = previousMode
                                                         prefs.edit().putString(RcInputMode.PREF_KEY, previousMode.prefValue).apply()
