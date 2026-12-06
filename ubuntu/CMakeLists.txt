@@ -33,6 +33,10 @@ add_executable(serial_udp_bridge_test tests/serial_udp_bridge_test.cpp src/seria
 target_include_directories(serial_udp_bridge_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(serial_udp_bridge_test PRIVATE Threads::Threads)
 add_test(NAME serial_udp_bridge_test COMMAND serial_udp_bridge_test)
+# 手动压测工具: 双向并发 + 分级速率 + 洪泛, 跑一次约 30-60s, 不注册进 ctest
+add_executable(serial_udp_stress tests/serial_udp_stress.cpp src/serial_udp_bridge.cpp)
+target_include_directories(serial_udp_stress PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(serial_udp_stress PRIVATE Threads::Threads)
 
 # 守护进程
 add_executable(usb_tund
