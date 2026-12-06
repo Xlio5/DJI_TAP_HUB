@@ -25,7 +25,10 @@ def main():
     for name in ('base-rootfs', 'base-spi', 'base-dtb', 'toolchain', 'out'):
         p.add_argument('--' + name, required=True, type=Path)
     p.add_argument('--source-commit', required=True)
+    p.add_argument('--version', default='1.6.91-pwr-en')
     a = p.parse_args()
+    if not a.version or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_' for c in a.version):
+        p.error('version must contain only letters, digits, dot, dash or underscore')
     if os.geteuid() != 0:
         p.error('Run as root to preserve rootfs ownership and device nodes')
     repo = Path(__file__).resolve().parents[1]
@@ -56,7 +59,7 @@ def main():
     run('mksquashfs', root, raw, '-comp', 'xz', '-b', '131072', '-noappend', '-no-progress')
     data = raw.read_bytes()
     footer = b'TUN_NAT_HUB' + struct.pack('<I', zlib.crc32(data) & 0xffffffff)
-    sq = out / 'rootfs_v1.6.91-pwr-en.squashfs'
+    sq = out / ('rootfs_v' + a.version + '.squashfs')
     sq.write_bytes(data + footer)
     raw.unlink()
     # Modify the known PG2 release DTB, preserving every other board setting.
@@ -86,7 +89,7 @@ def main():
     image[0xFC000:0xFC006] = bytes((0xff, 0xff, 0xff, 0xff, 0xff, 0))
     # New full-image installation starts with default settings, including manual power.
     image[0xFD000:0x100000] = b'\xff' * 0x3000
-    full = out / 'spi_image_v1.6.91-pwr-en_16MB.bin'
+    full = out / ('spi_image_v' + a.version + '_16MB.bin')
     full.write_bytes(image)
     assert len(image) == len(original)
     assert image[0x110000:start_a] == original[0x110000:start_a]
@@ -100,7 +103,7 @@ def main():
     for rel, expected in baseline.items():
         assert digest(check / rel) == expected
     manifest = {
-        'version': '1.6.91-pwr-en',
+        'version': a.version,
         'source_commit': a.source_commit,
         'source_sha256': {str(f.relative_to(repo)): digest(f) for f in sorted((repo / 'ubuntu/src').glob('*')) if f.is_file()},
         'base_rootfs_sha256': digest(a.base_rootfs),

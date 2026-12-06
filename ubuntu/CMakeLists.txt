@@ -25,6 +25,14 @@ endif()
 
 find_package(Threads REQUIRED)
 include(CTest)
+add_executable(custom_sbus_test tests/custom_sbus_test.c src/sbus.c)
+target_include_directories(custom_sbus_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_options(custom_sbus_test PRIVATE -UNDEBUG)
+add_test(NAME custom_sbus_test COMMAND custom_sbus_test)
+add_executable(serial_udp_bridge_test tests/serial_udp_bridge_test.cpp src/serial_udp_bridge.cpp)
+target_include_directories(serial_udp_bridge_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(serial_udp_bridge_test PRIVATE Threads::Threads)
+add_test(NAME serial_udp_bridge_test COMMAND serial_udp_bridge_test)
 
 # 守护进程
 add_executable(usb_tund
@@ -53,6 +61,12 @@ add_executable(web_server
 target_link_libraries(web_server PRIVATE
     Threads::Threads
 )
+add_executable(rc_output_config_test tests/rc_output_config_test.cpp
+    src/rc_status_led.cpp src/rc_map.c src/rc_input_mode.cpp)
+target_include_directories(rc_output_config_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(rc_output_config_test PRIVATE Threads::Threads)
+target_compile_options(rc_output_config_test PRIVATE -UNDEBUG)
+add_test(NAME rc_output_config_test COMMAND rc_output_config_test)
 
 add_executable(rtsp_nat_helper_test
     tests/rtsp_nat_helper_test.cpp
@@ -152,6 +166,7 @@ install(TARGETS usb_tund web_server DESTINATION /usr/local/bin)
 # 注意: dji_rc.cpp 使用 crsf.c (CRSF 编解码/回传) 和 rc_map.c (通道映射), 必须链接
 add_executable(dji_rc
     src/dji_rc.cpp
+    src/serial_udp_bridge.cpp
     src/rc_event_gate.cpp
     src/rc_input_mode.cpp
     src/adb_client.cpp
@@ -184,6 +199,13 @@ add_executable(aux_uart_test
 target_link_libraries(dji_rc PRIVATE
     Threads::Threads
 )
+get_target_property(DJI_OUTPUT_TEST_SOURCES dji_rc SOURCES)
+list(REMOVE_ITEM DJI_OUTPUT_TEST_SOURCES src/dji_rc.cpp)
+add_executable(dji_output_test tests/dji_output_test.cpp ${DJI_OUTPUT_TEST_SOURCES})
+target_include_directories(dji_output_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(dji_output_test PRIVATE Threads::Threads)
+target_compile_options(dji_output_test PRIVATE -UNDEBUG)
+add_test(NAME dji_output_test COMMAND dji_output_test)
 
 install(TARGETS dji_rc aux_uart_test DESTINATION /usr/local/bin)
 install(TARGETS v3s_adb_rc DESTINATION /usr/local/bin)

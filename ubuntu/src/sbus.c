@@ -2,6 +2,21 @@
 #include "sbus.h"
 #include <string.h>
 
+void sbus_custom_encode(const uint16_t ch_us[16], uint8_t frame[SBUS_CUSTOM_FRAME_LEN])
+{
+    uint8_t standard[SBUS_FRAME_LEN];
+    sbus_encode(ch_us, standard);
+    frame[0] = 0xfc; frame[1] = 0xb1; frame[2] = 22;
+    memcpy(frame + 3, standard + 1, 22);
+    uint16_t crc = 0;
+    for (int i = 3; i < 25; ++i) {
+        crc ^= (uint16_t)frame[i] << 8;
+        for (int b = 0; b < 8; ++b)
+            crc = (uint16_t)((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0));
+    }
+    frame[25] = (uint8_t)(crc >> 8); frame[26] = (uint8_t)crc;
+}
+
 uint16_t sbus_us_to_val(uint16_t us)
 {
     if (us < 1000) us = 1000;

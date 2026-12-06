@@ -24,6 +24,9 @@ uint16_t sbus_us_to_val(uint16_t us);
 
 /* 把 16 个微秒通道编成 25 字节 SBUS 帧(flags=0)。 */
 void sbus_encode(const uint16_t ch_us[16], uint8_t frame[SBUS_FRAME_LEN]);
+#define SBUS_CUSTOM_FRAME_LEN 27
+/* FC B1 16 + 22 channel bytes + CRC16/CCITT(init=0, MSB first). */
+void sbus_custom_encode(const uint16_t ch_us[16], uint8_t frame[SBUS_CUSTOM_FRAME_LEN]);
 #ifdef __cplusplus
 }
 #endif

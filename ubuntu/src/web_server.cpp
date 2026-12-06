@@ -19,6 +19,9 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <fstream>
+#include <map>
+#include <functional>
+#include <cctype>
 #include <iostream>
 #include <netinet/in.h>
 #include <poll.h>
@@ -50,7 +53,7 @@ static bool g_pwrEnabled = false;
 // ═══════════════════════════════════════════════════════════════
 // 常量
 // ═══════════════════════════════════════════════════════════════
-#define VERSION     "1.6.91-pwr-en"   // PF6 external transmitter power control
+#define VERSION     "1.6.92-pwr-en"   // PF6 external transmitter power control + UART2 双向透传
 constexpr int    PORT       = 8080;
 constexpr int    BUF_SZ     = 8192;
 constexpr int    MAX_CLI    = 8;
@@ -212,8 +215,8 @@ struct Config {
     std::vector<Camera> cameras;
     std::string rcInputMode = "v3s_adb";
 
-    // ── RC 输出 (SBUS/CRSF @UART0) ──
-    std::string rcOutMode = "sbus";       // "sbus" | "crsf"
+    // ── RC 输出配置 ──
+    std::string rcOutMode = "sbus";       // "sbus" | "sbus_custom" | "crsf"
     std::string rcOutDevice = "/dev/ttySC0";
     std::string rcOutBaud = "auto";       // "auto" | 具体波特率
     std::string rcOutPreset = "default";  // "default" | "aetr" | "taer" | "custom"
@@ -222,6 +225,13 @@ struct Config {
     int         rcOutCrsfMs = 10;         // CRSF 发送周期 (ms, 预留)
     bool        rcOutCrsfTelem = true;    // CRSF 接收回传
     bool        rcOutSbusStd = true;      // SBUS 标准模式: true=100k 8E2, false=115200 8N1
+    int rcOutDataBits = 8;
+    std::string rcOutParity = "none";
+    int rcOutStopBits = 1;
+    bool uart2UdpEnabled = false;
+    int uart2UdpBaud = 115200;
+    std::string uart2UdpHost = "10.0.0.2";
+    int uart2UdpPort = 14550;
     rc_src_cfg_t rcSrcCfg;                // 每输入源输出值 (min/max/mid/rev + 开关触发值)
 
     Config() { rc_cfg_defaults(&rcSrcCfg); }
@@ -303,6 +313,182 @@ static std::string jsonRaw(const std::string& json, const std::string& key) {
     auto end = json.find_first_of(",}\n\r \t", start + 1);
     if (end == std::string::npos) end = json.size();
     return json.substr(start, end - start);
+}
+
+// Strict JSON reader scoped to RC configuration. Preserve raw token types and
+// object boundaries: nested src_cfg keys must never masquerade as flat fields.
+using RcJsonFields = std::map<std::string, std::string>;
+static bool rcJsonObject(const std::string& text, RcJsonFields& fields) {
+    size_t pos = 0;
+    auto ws = [&]() { while (pos < text.size() &&
+        (text[pos] == ' ' || text[pos] == '\n' || text[pos] == '\r' || text[pos] == '\t')) ++pos; };
+    auto quoted = [&]() {
+        if (pos >= text.size() || text[pos++] != '"') return false;
+        while (pos < text.size()) {
+            unsigned char c = text[pos++];
+            if (c == '"') return true;
+            if (c < 32) return false;
+            if (c == '\\') {
+                if (pos == text.size()) return false;
+                char e = text[pos++];
+                if (e == 'u') {
+                    for (int i = 0; i < 4; ++i)
+                        if (pos == text.size() || !std::isxdigit(static_cast<unsigned char>(text[pos++]))) return false;
+                } else if (std::string("\"\\/bfnrt").find(e) == std::string::npos) return false;
+            }
+        }
+        return false;
+    };
+    std::function<bool(int, RcJsonFields*)> value;
+    value = [&](int depth, RcJsonFields* out) {
+        ws();
+        if (pos == text.size() || depth > 32) return false;
+        char c = text[pos];
+        if (c == '"') return quoted();
+        if (c == '{' || c == '[') {
+            bool object = c == '{';
+            char end = object ? '}' : ']';
+            ++pos; ws();
+            if (pos < text.size() && text[pos] == end) { ++pos; return true; }
+            for (;;) {
+                std::string key;
+                if (object) {
+                    size_t begin = pos;
+                    if (!quoted()) return false;
+                    key = text.substr(begin + 1, pos - begin - 2);
+                    ws();
+                    if (pos == text.size() || text[pos++] != ':') return false;
+                }
+                ws(); size_t begin = pos;
+                if (!value(depth + 1, nullptr)) return false;
+                if (out && !out->emplace(key, text.substr(begin, pos - begin)).second) return false;
+                ws();
+                if (pos == text.size()) return false;
+                if (text[pos] == end) { ++pos; return true; }
+                if (text[pos++] != ',') return false;
+                ws();
+            }
+        }
+        for (const char* literal : {"true", "false", "null"}) {
+            size_t n = std::strlen(literal);
+            if (text.compare(pos, n, literal) == 0) { pos += n; return true; }
+        }
+        size_t begin = pos;
+        if (text[pos] == '-') ++pos;
+        if (pos == text.size()) return false;
+        if (text[pos] == '0') ++pos;
+        else {
+            if (text[pos] < '1' || text[pos] > '9') return false;
+            while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
+        }
+        if (pos < text.size() && text[pos] == '.') {
+            size_t digits = ++pos;
+            while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
+            if (digits == pos) return false;
+        }
+        if (pos < text.size() && (text[pos] == 'e' || text[pos] == 'E')) {
+            ++pos;
+            if (pos < text.size() && (text[pos] == '+' || text[pos] == '-')) ++pos;
+            size_t digits = pos;
+            while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') ++pos;
+            if (digits == pos) return false;
+        }
+        return pos > begin;
+    };
+    ws();
+    if (pos == text.size() || text[pos] != '{' || !value(0, &fields)) return false;
+    ws(); return pos == text.size();
+}
+
+static bool rcInteger(const std::string& raw, int lo, int hi, int& result) {
+    if (raw.empty()) return false;
+    int n = 0;
+    for (char c : raw) {
+        if (c < '0' || c > '9' || n > hi / 10) return false;
+        n = n * 10 + (c - '0');
+        if (n > hi) return false;
+    }
+    if (n < lo) return false;
+    result = n; return true;
+}
+
+// strict=true validates the entire patch before publishing any changes. Loading
+// uses the same rules per field, leaving defaults intact for corrupt values.
+static bool updateRcOutput(const std::string& json, Config& cfg, bool strict) {
+    RcJsonFields fields;
+    if (!rcJsonObject(json, fields)) return false;
+    Config next = cfg;
+    bool valid = true;
+    auto each = [&](const char* key, const std::function<bool(const std::string&)>& apply) {
+        auto it = fields.find(key);
+        if (it != fields.end() && !apply(it->second)) valid = false;
+    };
+    auto stringValue = [](const std::string& raw, std::string& out) {
+        if (raw.size() < 2 || raw.front() != '"' || raw.back() != '"') return false;
+        // Configuration tokens are plain strings; reject escape sequences rather
+        // than passing encoded delimiters into the legacy flash serializer.
+        out = raw.substr(1, raw.size() - 2);
+        return out.find('\\') == std::string::npos && out.find('"') == std::string::npos;
+    };
+    auto str = [&](const char* key, std::string& dest, const std::function<bool(const std::string&)>& check) {
+        each(key, [&](const std::string& raw) {
+            std::string v;
+            if (!stringValue(raw, v) || !check(v)) return false;
+            dest = v; return true;
+        });
+    };
+    auto integer = [&](const char* key, int& dest, int lo, int hi) {
+        each(key, [&](const std::string& raw) { return rcInteger(raw, lo, hi, dest); });
+    };
+    auto boolean = [&](const char* key, bool& dest) {
+        each(key, [&](const std::string& raw) {
+            if (raw != "true" && raw != "false") return false;
+            dest = raw == "true"; return true;
+        });
+    };
+    str("mode", next.rcOutMode, [](const std::string& v) { return v == "sbus" || v == "sbus_custom" || v == "crsf"; });
+    each("baud", [&](const std::string& raw) {
+        std::string v = raw;
+        if (raw.front() == '"' && !stringValue(raw, v)) return false;
+        int baud;
+        if (v != "auto" && !rcInteger(v, 9600, 4000000, baud)) return false;
+        next.rcOutBaud = v; return true;
+    });
+    str("device", next.rcOutDevice, [](const std::string& v) { return !v.empty(); });
+    str("map_preset", next.rcOutPreset, [](const std::string& v) { return v == "default" || v == "aetr" || v == "taer" || v == "custom"; });
+    str("map", next.rcOutMap, [](const std::string&) { return true; });
+    if (fields.count("map_preset") && !fields.count("map") && next.rcOutPreset != "custom") next.rcOutMap.clear();
+    str("lock", next.rcOutLock, [](const std::string&) { return true; });
+    integer("crsf_period_ms", next.rcOutCrsfMs, 5, 100);
+    boolean("crsf_telem", next.rcOutCrsfTelem);
+    boolean("sbus_std", next.rcOutSbusStd);
+    integer("data_bits", next.rcOutDataBits, 5, 8);
+    str("parity", next.rcOutParity, [](const std::string& v) { return v == "none" || v == "even" || v == "odd"; });
+    integer("stop_bits", next.rcOutStopBits, 1, 2);
+    boolean("uart2_udp_enabled", next.uart2UdpEnabled);
+    integer("uart2_udp_baud", next.uart2UdpBaud, 9600, 4000000);
+    str("uart2_udp_host", next.uart2UdpHost, [](const std::string& v) {
+        struct in_addr addr;
+        return inet_pton(AF_INET, v.c_str(), &addr) == 1;
+    });
+    integer("uart2_udp_port", next.uart2UdpPort, 1, 65535);
+    each("src_cfg", [&](const std::string& raw) {
+        RcJsonFields sources;
+        if (!rcJsonObject(raw, sources)) return false;
+        bool ok = true;
+        for (int i = 0; i < CFG_COUNT; ++i) {
+            auto it = sources.find(rc_cfg_names[i]);
+            if (it == sources.end()) continue;
+            int n;
+            if (!rcInteger(it->second, 0, 65535, n)) { ok = false; continue; }
+            next.rcSrcCfg.v[i] = static_cast<uint16_t>(n);
+        }
+        rc_cfg_sanitize(&next.rcSrcCfg);
+        return ok;
+    });
+    if (strict && !valid) return false;
+    cfg = next;
+    return true;
 }
 
 static std::string detectLanSubnet() {
@@ -421,39 +607,8 @@ static Config loadConfig(bool* outChanged = nullptr) {
     }
 
     // parse rc_output (SBUS/CRSF 输出配置)
-    auto roPos = json.find("\"rc_output\"");
-    if (roPos != std::string::npos) {
-        auto roStart = json.find("{", roPos);
-        auto roEnd = json.find("}", roStart);
-        if (roStart != std::string::npos && roEnd != std::string::npos) {
-            std::string ro = json.substr(roStart, roEnd - roStart + 1);
-            auto mv = jsonStr(ro, "mode");
-            if (!mv.empty()) cfg.rcOutMode = mv;
-            mv = jsonStr(ro, "device");
-            if (!mv.empty()) cfg.rcOutDevice = mv;
-            mv = jsonStr(ro, "baud");
-            if (!mv.empty()) cfg.rcOutBaud = mv;
-            mv = jsonStr(ro, "map_preset");
-            if (!mv.empty()) cfg.rcOutPreset = mv;
-            mv = jsonStr(ro, "map");
-            if (!mv.empty()) cfg.rcOutMap = mv;
-            mv = jsonStr(ro, "lock");
-            if (!mv.empty()) cfg.rcOutLock = mv;
-            cfg.rcOutCrsfMs = jsonInt(ro, "crsf_period_ms");
-            if (cfg.rcOutCrsfMs < 5) cfg.rcOutCrsfMs = 10;
-            auto tb = jsonStr(ro, "crsf_telem");
-            if (!tb.empty()) cfg.rcOutCrsfTelem = (tb == "true");
-            auto ss = jsonStr(ro, "sbus_std");
-            if (!ss.empty()) cfg.rcOutSbusStd = (ss == "true");
-            /* src_cfg: 每输入源输出值 (缺省保持默认) */
-            auto sc = jsonObj(ro, "src_cfg");
-            for (int i = 0; i < CFG_COUNT; i++) {
-                if (jsonHas(sc, rc_cfg_names[i]))
-                    cfg.rcSrcCfg.v[i] = (uint16_t)jsonInt(sc, rc_cfg_names[i]);
-            }
-            rc_cfg_sanitize(&cfg.rcSrcCfg);   /* 防 flash 里坏值产生非法脉宽 */
-        }
-    }
+    auto ro = jsonObj(json, "rc_output");
+    if (!ro.empty()) updateRcOutput(ro, cfg, false);
 
     // 自动检测 LAN 网段变化
     auto detected = detectLanSubnet();
@@ -499,6 +654,13 @@ static bool saveConfig(const Config& cfg) {
     ss << "    \"crsf_period_ms\": " << cfg.rcOutCrsfMs << ",\n";
     ss << "    \"crsf_telem\": " << (cfg.rcOutCrsfTelem ? "true" : "false") << ",\n";
     ss << "    \"sbus_std\": " << (cfg.rcOutSbusStd ? "true" : "false") << ",\n";
+    ss << "    \"data_bits\": " << cfg.rcOutDataBits << ",\n";
+    ss << "    \"parity\": \"" << cfg.rcOutParity << "\",\n";
+    ss << "    \"stop_bits\": " << cfg.rcOutStopBits << ",\n";
+    ss << "    \"uart2_udp_enabled\": " << (cfg.uart2UdpEnabled ? "true" : "false") << ",\n";
+    ss << "    \"uart2_udp_baud\": " << cfg.uart2UdpBaud << ",\n";
+    ss << "    \"uart2_udp_host\": \"" << cfg.uart2UdpHost << "\",\n";
+    ss << "    \"uart2_udp_port\": " << cfg.uart2UdpPort << ",\n";
     ss << "    \"src_cfg\": {\n";
     for (int i = 0; i < CFG_COUNT; i++) {
         ss << "      \"" << rc_cfg_names[i] << "\": " << cfg.rcSrcCfg.v[i];
@@ -1190,7 +1352,7 @@ static std::string default_map_str() {
 static std::string apiRcOutput(const Config& cfg) {
     JsonObj obj;
     obj.pair("mode", JsonValue::string(cfg.rcOutMode));
-    obj.pair("device", JsonValue::string(cfg.rcOutDevice));
+    obj.pair("device", JsonValue::string(cfg.rcInputMode == "v3s_adb" ? "/dev/ttyS1" : cfg.rcOutDevice));
     obj.pair("baud", JsonValue::string(cfg.rcOutBaud));
     obj.pair("map_preset", JsonValue::string(cfg.rcOutPreset));
     std::string mapStr = cfg.rcOutMap.empty() ? default_map_str() : cfg.rcOutMap;
@@ -1199,6 +1361,14 @@ static std::string apiRcOutput(const Config& cfg) {
     obj.pair("crsf_period_ms", JsonValue::number(cfg.rcOutCrsfMs));
     obj.pair("crsf_telem", JsonValue::boolean(cfg.rcOutCrsfTelem));
     obj.pair("sbus_std", JsonValue::boolean(cfg.rcOutSbusStd));
+    obj.pair("data_bits", JsonValue::number(cfg.rcOutDataBits));
+    obj.pair("parity", JsonValue::string(cfg.rcOutParity));
+    obj.pair("stop_bits", JsonValue::number(cfg.rcOutStopBits));
+    obj.pair("uart2_udp_enabled", JsonValue::boolean(cfg.uart2UdpEnabled));
+    obj.pair("uart2_udp_baud", JsonValue::number(cfg.uart2UdpBaud));
+    obj.pair("uart2_udp_host", JsonValue::string(cfg.uart2UdpHost));
+    obj.pair("uart2_udp_port", JsonValue::number(cfg.uart2UdpPort));
+
     obj.pair("baud_sbus", JsonValue::number(100000));
     obj.pair("baud_sbus_nostd", JsonValue::number(115200));
     obj.pair("baud_crsf", JsonValue::number(400000));
@@ -1374,34 +1544,15 @@ static Response handleRequest(const Request& req) {
             obj.pair("ok", JsonValue::boolean(true));
             resp.body = obj.done();
         } else if (p == "/api/rc/output") {
-            /* 保存 RC 输出配置; dji_rc 每 2s 检测变化后自动重启生效 */
-            auto mv = jsonStr(req.body, "mode");
-            if (mv == "sbus" || mv == "crsf") cfg.rcOutMode = mv;
-            auto bd = jsonStr(req.body, "baud");
-            if (!bd.empty()) cfg.rcOutBaud = bd;
-            auto ps = jsonStr(req.body, "map_preset");
-            if (!ps.empty()) cfg.rcOutPreset = ps;
-            auto mp = jsonStr(req.body, "map");
-            if (!mp.empty()) cfg.rcOutMap = mp;
-            else if (ps != "custom") cfg.rcOutMap = "";   /* 预设非自定义时清空自定义 map */
-            auto lk = jsonStr(req.body, "lock");
-            if (!lk.empty()) cfg.rcOutLock = lk;
-            auto tb = jsonStr(req.body, "crsf_telem");
-            if (tb == "true" || tb == "false") cfg.rcOutCrsfTelem = (tb == "true");
-            auto ss = jsonStr(req.body, "sbus_std");
-            if (ss == "true" || ss == "false") cfg.rcOutSbusStd = (ss == "true");
-            int per = jsonInt(req.body, "crsf_period_ms");
-            if (per >= 5 && per <= 100) cfg.rcOutCrsfMs = per;
-            /* src_cfg: 每输入源输出值 (只覆盖 body 里出现的 key) */
-            auto sc = jsonObj(req.body, "src_cfg");
-            for (int i = 0; i < CFG_COUNT; i++) {
-                if (jsonHas(sc, rc_cfg_names[i]))
-                    cfg.rcSrcCfg.v[i] = (uint16_t)jsonInt(sc, rc_cfg_names[i]);
+            if (!updateRcOutput(req.body, cfg, true)) {
+                resp.code = 400;
+                resp.body = R"({"ok":false,"error":"invalid rc output configuration"})";
+                return resp;
             }
-            rc_cfg_sanitize(&cfg.rcSrcCfg);   /* 钳位非法值, 防 SBUS/CRSF 垃圾脉宽 */
-            saveConfig(cfg);
+            const bool saved = saveConfig(cfg);
+            if (!saved) resp.code = 500;
             JsonObj obj;
-            obj.pair("ok", JsonValue::boolean(true));
+            obj.pair("ok", JsonValue::boolean(saved));
             obj.pair("mode", JsonValue::string(cfg.rcOutMode));
             resp.body = obj.done();
         } else if (p == "/api/rc/input") {

@@ -30,6 +30,7 @@
 #include <sys/socket.h>
 #include <termios.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 extern "C" {
 #include "duml.h"
@@ -46,6 +47,7 @@ extern "C" {
 #include "rc_input_mode.h"
 #include "rc_source_select.h"
 #include "rc_status_led.h"
+#include "serial_udp_bridge.h"
 
 // 自定义波特率 (termios2 BOTHER): 标准 termios 表没有 100000/400000/420000。
 // 用宏把内核 <asm/termbits.h> 的 struct termios 重命名, 避免与 glibc <termios.h> 冲突。
@@ -155,6 +157,10 @@ static void debug_log(const char *fmt, ...);   /* forward: 定义在 helpers */
 // C1: g_out_fd 被多线程 (rx_thread/t3/主线程) 无锁访问, 用 atomic 避免 fd 值撕裂
 static std::atomic<int> g_out_fd{-1};
 static std::atomic<char> g_out_mode{'s'}; // 's' = SBUS, 'c' = CRSF
+static std::atomic<int> g_custom_data_bits{8}, g_custom_stop_bits{1};
+static std::atomic<char> g_custom_parity{'n'};
+static SerialUdpConfig g_uart2_udp;
+static std::atomic<bool> g_serial_stop{false};
 static std::atomic<int>  g_out_baud{100000}; // 实际波特率 (SBUS标准=100000, SBUS非标=115200, CRSF=115200)
 static bool g_sbus_std = true;          // SBUS 标准模式: true=100k 8E2, false=115200 8N1
 static std::mutex g_out_write_mtx;        // CO-4: 保护对 g_out_fd 的写 (out_send + crsf_rx_thread 并发)
@@ -167,6 +173,14 @@ static const char *g_out_dev = "/dev/ttySC0";  /* 协议输出口, tx_recover �
 
 static bool out_dev_is_sc16(const char *dev) {
     return dev != nullptr && std::strstr(dev, "/dev/ttySC") != nullptr;
+}
+
+static bool same_uart(const char *a, const char *b) {
+    if (std::strcmp(a, b) == 0) return true;
+    struct stat sa{}, sb{};
+    if (::stat(a, &sa) != 0 || ::stat(b, &sb) != 0) return false;
+    if (S_ISCHR(sa.st_mode) && S_ISCHR(sb.st_mode)) return sa.st_rdev == sb.st_rdev;
+    return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino;
 }
 
 /* 扩展 UART 硬件卡死自动恢复: 写连续失败 N 次 → 重开输出口。 */
@@ -457,7 +471,7 @@ static int uart_open(const char *dev, int baud)
     tty.c_lflag = 0;          // raw mode
 
     // VMIN=1 (至少读1字节), VTIME=1 (100ms超时)
-    tty.c_cc[VMIN]  = 1;
+    tty.c_cc[VMIN]  = 0;
     tty.c_cc[VTIME] = 1;
 
     speed_t spd;
@@ -502,6 +516,15 @@ static int uart_open_out(const char *dev, int baud, bool even2)
     t2.c_cflag &= ~(CBAUD | PARENB | PARODD | CSTOPB | CRTSCTS);
     t2.c_cflag |= BOTHER | CS8;
     if (even2) t2.c_cflag |= PARENB | CSTOPB;   /* 8E2: 偶校验 + 2 停止位 */
+    if (g_out_mode.load() == 'u') {
+        t2.c_cflag &= ~(CSIZE | PARENB | PARODD | CSTOPB);
+        const tcflag_t sizes[] = {CS5, CS6, CS7, CS8};
+        t2.c_cflag |= sizes[g_custom_data_bits.load() - 5];
+        const char parity = g_custom_parity.load();
+        if (parity != 'n') t2.c_cflag |= PARENB;
+        if (parity == 'o') t2.c_cflag |= PARODD;
+        if (g_custom_stop_bits.load() == 2) t2.c_cflag |= CSTOPB;
+    }
     t2.c_ispeed = baud;
     t2.c_ospeed = baud;
     t2.c_cc[VMIN]  = 0;
@@ -688,7 +711,7 @@ static void rx_thread(DjiPort *p)
     uint8_t buf[2048];
     int len = 0;
 
-    while (!g_stop.load(std::memory_order_relaxed)) {
+    while (!g_stop.load(std::memory_order_relaxed) && !g_serial_stop.load()) {
         int n = ::read(p->fd, buf + len, sizeof(buf) - len);
         if (n > 0) {
             len += n;
@@ -1395,9 +1418,6 @@ static void out_send(const rc_state_t &m)
 {
     static uint32_t out_attempts = 0;
     static uint32_t out_errors = 0;
-    int outFd = g_out_fd.load();            // C1: atomic load
-    char outMode = g_out_mode.load();       // C1: atomic load
-    if (outFd < 0) return;
 
     uint16_t ch[CH_COUNT];
     // C-1: 持锁拷贝 g_ch_map, 避免与主线程热重配 (load_rc_output_cfg) 的数据竞争。
@@ -1405,6 +1425,12 @@ static void out_send(const rc_state_t &m)
     // 否则 reader 可能在 writer 写入过程中读到 torn map (g_ch_map_valid 永不复位的场景)。
     /* latch 由主循环统一推进；串口输出只应用当前 latch。 */
     build_output_channels(m, ch, false);
+    // Sample fd and protocol under the write/reconfiguration lock: fd numbers
+    // can be reused after a close, so comparing fd integers alone is unsafe.
+    std::lock_guard<std::mutex> outputLock(g_out_write_mtx);
+    int outFd = g_out_fd.load();
+    char outMode = g_out_mode.load();
+    if (outFd < 0) return;
 
     /* CRSF 时分复用: 有 Lua 帧待发 → 发 Lua (替代通道帧, EdgeTX 规范);
        否则发通道帧。直接写 UART0 (单一写者 out_send + 主循环 Lua 发送互斥)。 */
@@ -1418,7 +1444,6 @@ static void out_send(const rc_state_t &m)
         lua_counter++;
         if (luaLen > 0) {
             /* Lua 帧优先: 替代本次通道帧 (限流后摇杆帧仍保底) */
-            std::lock_guard<std::mutex> lock(g_out_write_mtx);
             if (g_out_fd.load() != outFd) return;
             if (!tx_write_uart(outFd, lua, luaLen)) { out_errors++; g_tx_err.fetch_add(1); }
             else { out_attempts++; g_tx_ok.fetch_add(1); }
@@ -1426,18 +1451,18 @@ static void out_send(const rc_state_t &m)
             uint8_t frame[CRSF_FRAME_MAX];
             int n = crsf_pack_channels(ch, frame);
             if (n > 0) {
-                std::lock_guard<std::mutex> lock(g_out_write_mtx);
                 if (g_out_fd.load() != outFd) return;
                 if (!tx_write_uart(outFd, frame, (size_t)n)) { out_errors++; g_tx_err.fetch_add(1); }
                 else { out_attempts++; g_tx_ok.fetch_add(1); }
             }
         }
     } else {
-        uint8_t frame[SBUS_FRAME_LEN];
-        sbus_encode(ch, frame);
-        std::lock_guard<std::mutex> lock(g_out_write_mtx);
+        uint8_t frame[SBUS_CUSTOM_FRAME_LEN];
+        const size_t frameLen = outMode == 'u' ? SBUS_CUSTOM_FRAME_LEN : SBUS_FRAME_LEN;
+        if (outMode == 'u') sbus_custom_encode(ch, frame);
+        else sbus_encode(ch, frame);
         if (g_out_fd.load() != outFd) return;
-        if (!tx_write_uart(outFd, frame, SBUS_FRAME_LEN)) { out_errors++; g_tx_err.fetch_add(1); }
+        if (!tx_write_uart(outFd, frame, frameLen)) { out_errors++; g_tx_err.fetch_add(1); }
         else { out_attempts++; g_tx_ok.fetch_add(1); }
     }
 
@@ -1792,6 +1817,23 @@ static bool load_rc_output_cfg(char &mode, int &baud, bool &sbus_std)
     auto modeS = cfg_json_str(obj, "mode");
     if (modeS == "crsf") { mode = 'c'; found = true; }
     else if (modeS == "sbus") { mode = 's'; found = true; }
+    else if (modeS == "sbus_custom") { mode = 'u'; found = true; }
+
+    auto dataBits = cfg_json_str(obj, "data_bits");
+    auto stopBits = cfg_json_str(obj, "stop_bits");
+    auto parity = cfg_json_str(obj, "parity");
+    int db = std::atoi(dataBits.c_str()), sb = std::atoi(stopBits.c_str());
+    g_custom_data_bits = db >= 5 && db <= 8 ? db : 8;
+    g_custom_stop_bits = sb == 2 ? 2 : 1;
+    g_custom_parity = parity == "even" ? 'e' : parity == "odd" ? 'o' : 'n';
+    g_uart2_udp.enabled = cfg_json_str(obj, "uart2_udp_enabled") == "true";
+    int ub = std::atoi(cfg_json_str(obj, "uart2_udp_baud").c_str());
+    int up = std::atoi(cfg_json_str(obj, "uart2_udp_port").c_str());
+    g_uart2_udp.baud = ub >= 9600 && ub <= 4000000 ? ub : 115200;
+    g_uart2_udp.port = up >= 1 && up <= 65535 ? up : 14550;
+    auto host = cfg_json_str(obj, "uart2_udp_host");
+    in_addr addr;
+    g_uart2_udp.host = inet_pton(AF_INET, host.c_str(), &addr) == 1 ? host : "10.0.0.2";
 
     auto stdS = cfg_json_str(obj, "sbus_std");
     if (stdS == "false") sbus_std = false;
@@ -1801,6 +1843,7 @@ static bool load_rc_output_cfg(char &mode, int &baud, bool &sbus_std)
     /* 标准 SBUS: 100k 8E2; 非标准: 115200 8N1; CRSF: 115200 8N1 */
     if (baudS == "auto" || baudS.empty()) {
         if (mode == 'c') baud = 400000;   /* ELRS/MLRS 统一 400k (V3s DLF 输出 401070, +0.27%, STM32 硬件 UART 兼容) */
+        else if (mode == 'u') baud = 115200;
         else if (sbus_std) baud = 100000;
         else baud = 115200;
     } else { int b = std::atoi(baudS.c_str()); if (b >= 9600 && b <= 4000000) baud = b; }
@@ -1946,6 +1989,10 @@ int main(int argc, char **argv)
     }
 
     // 输出配置: SPI flash config 优先 (web_server 保存的 rc_output)
+    if (same_uart(out_dev, dev1) || same_uart(out_dev, dev2)) {
+        std::fprintf(stderr, "[dji_rc] legacy output overlaps input UART; restoring SC16 output\n");
+        out_dev = "/dev/ttySC0";
+    }
     char cfg_mode = out_mode; int cfg_baud = out_baud; bool cfg_std = g_sbus_std;
     if (load_rc_output_cfg(cfg_mode, cfg_baud, cfg_std)) {
         out_mode = cfg_mode; out_baud = cfg_baud; g_sbus_std = cfg_std;
@@ -1953,7 +2000,7 @@ int main(int argc, char **argv)
                     out_mode, out_baud, g_sbus_std ? 1 : 0);
         /* bridge (ELRS Lua 桥) 仅 CRSF 模式启用; SPI 是 sbus 时禁用 bridge,
          * 使 UART0 正常输出 SBUS (而非被 bridge 强制 CRSF)。 */
-        if (out_mode == 's') g_crsf_bridge = false;
+        if (out_mode != 'c') g_crsf_bridge = false;
     }
     g_out_mode.store(out_mode);   // C1: atomic store
     if (out_baud == 0) out_baud = (out_mode == 'c') ? 115200 : (g_sbus_std ? 100000 : 115200);
@@ -1963,6 +2010,14 @@ int main(int argc, char **argv)
     RcInputMode startupInputMode = RcInputMode::V3sAdb;
     load_rc_input_mode(&startupInputMode);
     g_rc_input_mode.store(startupInputMode, std::memory_order_release);
+    const char *legacy_out_dev = out_dev;
+    const bool startupAdb = startupInputMode == RcInputMode::V3sAdb;
+    if (startupAdb) {
+        out_dev = "/dev/ttyS1";
+        debug_uart0 = true;
+        // ADB acquisition must run even if the boot script omitted --adb-rc.
+        adb_rc = true;
+    }
     std::printf("[dji_rc] RC input mode: %s\n",
                 rc_input_mode_name(g_rc_input_mode.load(std::memory_order_acquire)));
 
@@ -1994,9 +2049,9 @@ int main(int argc, char **argv)
 
     // 初始化端口
     g_p20.tag = "P20"; g_p0.tag = "P0";
-    g_p20.fd = uart_open(dev1, baud1);
-    g_p0.fd  = uart_open(dev2, baud2);
-    if (g_p20.fd < 0 && g_p0.fd < 0) {
+    g_p20.fd = startupAdb ? -1 : uart_open(dev1, baud1);
+    g_p0.fd  = startupAdb ? -1 : uart_open(dev2, baud2);
+    if (!startupAdb && g_p20.fd < 0 && g_p0.fd < 0) {
         std::fprintf(stderr, "[dji_rc] 所有串口打开失败,退出\n");
         return 1;
     }
@@ -2043,11 +2098,17 @@ int main(int argc, char **argv)
 
     // 启动接收线程 (协议输出在 P20 rx_thread 的 handle_pkt 里事件驱动)
     std::thread t1, t2, t3, t4, t_app, t_adb_mux, t_adb_pub;
+    SerialUdpBridge uart2Bridge;
+    uart2Bridge.configure(g_uart2_udp, startupAdb);
+    int appliedDataBits = g_custom_data_bits.load();
+    int appliedStopBits = g_custom_stop_bits.load();
+    char appliedParity = g_custom_parity.load();
     crsf_params_init();   /* 初始化 CRSF 参数表 (Device_Ping 响应用) */
     if (g_p20.fd >= 0) t1 = std::thread(rx_thread, &g_p20);
     if (g_p0.fd  >= 0) t2 = std::thread(rx_thread, &g_p0);
     t_app = std::thread(app_rc_thread);
-    if (adb_rc) {
+    {
+        // Keep the network reader available for runtime switching into ADB mode.
         t_adb_mux = std::thread(adb_multiplex_thread, std::string(adb_host),
                                 (uint16_t)adb_port, std::string(adb_device),
                                 adb_getevent_enabled, adb_40007_enabled);
@@ -2165,6 +2226,7 @@ int main(int argc, char **argv)
                 adbEdgeGeneration != g_adb_40007_edge_generation.load(
                     std::memory_order_acquire);
             if (selected != RcInputSource::Serial && rcmsgFresh && !staleAcrossAdbEdge) {
+                out_send(m);
                 uint32_t seq = g_rcmsg_seq.fetch_add(1, std::memory_order_relaxed) + 1;
                 send_rcmsg(rcmsg_fd, rcmsg_dst, m, true, seq, n);
             }
@@ -2203,13 +2265,34 @@ int main(int argc, char **argv)
             last_cfg_check = n;
             RcInputMode nextInputMode;
             RcInputMode oldInputMode = g_rc_input_mode.load(std::memory_order_acquire);
+            bool ioRoleChanged = false;
             if (load_rc_input_mode(&nextInputMode) && nextInputMode != oldInputMode) {
+                ioRoleChanged = (nextInputMode == RcInputMode::V3sAdb) !=
+                                (oldInputMode == RcInputMode::V3sAdb);
+                if (ioRoleChanged) {
+                    // Stop readers before UART1/2 become output and UDP respectively.
+                    g_serial_stop = true;
+                    if (t1.joinable()) t1.join();
+                    if (t2.joinable()) t2.join();
+                    if (g_p20.fd >= 0) { ::close(g_p20.fd); g_p20.fd = -1; }
+                    if (g_p0.fd >= 0) { ::close(g_p0.fd); g_p0.fd = -1; }
+                    uart2Bridge.configure(g_uart2_udp, false);
+                    out_dev = nextInputMode == RcInputMode::V3sAdb ? "/dev/ttyS1" : legacy_out_dev;
+                    out_uses_sc16 = out_dev_is_sc16(out_dev);
+                    if (nextInputMode != RcInputMode::V3sAdb && g_debug_fd >= 0 &&
+                        same_uart(debug_dev, out_dev)) {
+                        ::close(g_debug_fd);
+                        g_debug_fd = -1;
+                    }
+                    if (nextInputMode == RcInputMode::V3sAdb && g_debug_fd < 0)
+                        debug_uart0_open(debug_dev, debug_baud);
+                }
                 g_rc_input_mode.store(nextInputMode, std::memory_order_release);
                 std::printf("[dji_rc] RC input mode changed: %s -> %s\n",
                             rc_input_mode_name(oldInputMode),
                             rc_input_mode_name(nextInputMode));
             }
-            char cm; int cb; bool cs;
+            char cm = g_out_mode.load(); int cb = g_out_baud.load(); bool cs = g_sbus_std;
             // DBG#baud: 记录 load_rc_output_cfg 读取结果, 定位热重配为何不触发
             bool cfgOk = load_rc_output_cfg(cm, cb, cs);
             if (cfgOk) {
@@ -2222,16 +2305,23 @@ int main(int argc, char **argv)
             }
             /* 按 SPI 配置热重配: bridge (ELRS Lua 桥) 状态随 mode 切换。
              * crsf → 启用 bridge (Lua 桥可用); sbus → 停 bridge (UART0 正常 SBUS 输出)。 */
-            bool modeDiff = (cm != g_out_mode.load() || cb != g_out_baud.load() || cs != g_sbus_std);
-            bool reconfigureIo = cfgOk && modeDiff;
+            bool modeDiff = (cm != g_out_mode.load() || cb != g_out_baud.load() || cs != g_sbus_std ||
+                (cm == 'u' && (appliedDataBits != g_custom_data_bits.load() ||
+                 appliedStopBits != g_custom_stop_bits.load() || appliedParity != g_custom_parity.load())));
+            bool reconfigureIo = ioRoleChanged || (cfgOk && modeDiff);
             if (reconfigureIo) {
+                // Block writes and recovery before closing/reassigning the UART.
+                {
+                    std::lock_guard<std::mutex> lock(g_out_write_mtx);
+                    int oldFd = g_out_fd.exchange(-1);
+                    if (oldFd >= 0) ::close(oldFd);
+                }
                 std::printf("[dji_rc] 输出配置变化 mode=%c baud=%d sbus_std=%d → 热重配\n",
                             cm, cb, cs ? 1 : 0);
                 std::fflush(stdout);
                 bool oldCrsf = (g_out_mode.load() == 'c');
                 g_out_mode.store(cm); g_out_baud.store(cb); g_sbus_std = cs;   // C1: atomic store
                 /* bridge (ELRS Lua 桥) 随 SPI mode 启停: crsf→启用, sbus→停用 */
-                g_crsf_bridge = (cm == 'c');
                 /* TMUX1511 模式随输出模式切换 (SBUS / CRSF 半双工), 仅 SC16 输出需要。 */
                 if (out_uses_sc16) {
                     aux_tmux_apply();
@@ -2247,25 +2337,33 @@ int main(int argc, char **argv)
                     g_crsf_stop.store(false);
                 }
                 /* 切到 sbus 时停掉 bridge 下行线程 (UART0 不再做 Lua 转发) */
-                if (cm == 's' && t4.joinable()) {
+                if (cm != 'c' && t4.joinable()) {
                     g_bridge_stop.store(true);
                     int oldFd = g_out_fd.exchange(-1);   // C1: atomic
                     if (oldFd >= 0) { ::close(oldFd); }
                     t4.join();
                     g_bridge_stop.store(false);
                 }
+                // The old receiver reads this flag; update only after joining it.
+                g_crsf_bridge = (cm == 'c');
                 /* 重开输出 fd (无条件): 确保波特率/校验更新。
                  * 若 t3/t4 未 joinable (SBUS 无回传线程) 旧 fd 不会自动关闭,
                  * 直接关旧 fd 再重开, 否则 g_out_fd>=0 跳过重开 → 波特率不变。 */
                 bool even2 = (g_out_mode.load() == 's') && g_sbus_std;
-                int oldOutFd = g_out_fd.exchange(-1);   // C1: atomic 取走旧 fd
-                if (oldOutFd >= 0) { ::close(oldOutFd); }
-                g_out_fd.store(uart_open_out(out_dev, g_out_baud.load(), even2));   // C1: atomic
+                {
+                    std::lock_guard<std::mutex> lock(g_out_write_mtx);
+                    g_out_dev = out_dev;
+                    g_out_fd.store(uart_open_out(out_dev, g_out_baud.load(), even2));
+                }
+                appliedDataBits = g_custom_data_bits.load();
+                appliedStopBits = g_custom_stop_bits.load();
+                appliedParity = g_custom_parity.load();
                 if (g_out_fd.load() < 0)
                     std::fprintf(stderr, "[dji_rc] 热重配输出打开失败\n");
 
                 /* CRSF 模式启动回传线程 */
-                if (g_out_mode.load() == 'c' && g_crsf_telem && g_out_fd.load() >= 0 && !t3.joinable()) {
+                if (((g_out_mode.load() == 'c' && g_crsf_telem) || g_crsf_bridge) &&
+                    g_out_fd.load() >= 0 && !t3.joinable()) {
                     g_crsf_stop.store(false);
                     t3 = std::thread(crsf_rx_thread);
                 }
@@ -2276,6 +2374,15 @@ int main(int argc, char **argv)
                 }
                 (void)oldCrsf;
             }
+            const bool adbRoles = g_rc_input_mode.load() == RcInputMode::V3sAdb;
+            if (ioRoleChanged && !adbRoles) {
+                g_serial_stop = false;
+                g_p20.fd = uart_open(dev1, baud1);
+                g_p0.fd = uart_open(dev2, baud2);
+                if (g_p20.fd >= 0) t1 = std::thread(rx_thread, &g_p20);
+                if (g_p0.fd >= 0) t2 = std::thread(rx_thread, &g_p0);
+            }
+            uart2Bridge.configure(g_uart2_udp, adbRoles);
         }
 
         // 控制台状态日志限频: stdout 由 S99 管道收集，50Hz 打印会反压卡住主循环。
