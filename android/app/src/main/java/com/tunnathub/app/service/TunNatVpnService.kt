@@ -589,12 +589,16 @@ class TunNatVpnService : VpnService() {
             while (isStarted && isActive) {
                 var socket: DatagramSocket? = null
                 try {
-                    if (!RcInputMode.fromPreferences(applicationContext).usesAndroidFusion) {
-                        fusedRcDataState.value = null
-                        fusedRcSourceStatsState.value = RcSourceStats()
+                    if (!RcInputMode.fromPreferences(applicationContext).usesAndroidFusion ||
+                        RcInputMode.fromPreferences(applicationContext) == RcInputMode.ANDROID_HID) {
+                        if (RcInputMode.fromPreferences(applicationContext) != RcInputMode.ANDROID_HID) {
+                            fusedRcDataState.value = null
+                            fusedRcSourceStatsState.value = RcSourceStats()
+                        }
                         AppLog.i("RcFusion", "RC 输入源=V3s串口回传, 暂停 Android 融合采集")
                         while (isStarted && isActive &&
-                            !RcInputMode.fromPreferences(applicationContext).usesAndroidFusion
+                            (!RcInputMode.fromPreferences(applicationContext).usesAndroidFusion ||
+                                RcInputMode.fromPreferences(applicationContext) == RcInputMode.ANDROID_HID)
                         ) {
                             rcFusionRestartRequested = false
                             delay(1000L)

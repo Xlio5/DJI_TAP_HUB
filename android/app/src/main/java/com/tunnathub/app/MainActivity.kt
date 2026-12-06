@@ -703,6 +703,12 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
     var v3sGood2Hz by remember { mutableStateOf(0f) }
     val currentRcInputMode by rememberUpdatedState(rcInputMode)
 
+    LaunchedEffect(rcInputMode) {
+        val hidService = android.content.Intent(ctx, com.tunnathub.app.service.HidRcService::class.java)
+        if (rcInputMode == RcInputMode.ANDROID_HID) ctx.startForegroundService(hidService)
+        else ctx.stopService(hidService)
+    }
+
     LaunchedEffect(vpnRunning) {
         while (vpnRunning) {
             delay(1000L)

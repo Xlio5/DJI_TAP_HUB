@@ -11,14 +11,15 @@ class RcMsgTransport(
     private val socket: DatagramSocket,
     private val host: InetAddress = InetAddress.getByName("10.0.0.1"),
     private val port: Int = PORT,
-    private val onLocalData: (RcMsg.Data) -> Unit
+    private val onLocalData: (RcMsg.Data) -> Unit,
+    private val shouldForward: () -> Boolean = { true }
 ) : AutoCloseable {
     private val seq = AtomicInteger()
 
     fun publish(sample: RcInputSample, geteventFresh: Boolean, port40007Fresh: Boolean) {
         val packet = RcMsgCodec.encode(sample, seq.incrementAndGet(), geteventFresh, port40007Fresh)
         RcMsgCodec.decodeLocal(packet)?.let(onLocalData)
-        socket.send(DatagramPacket(packet, packet.size, host, port))
+        if (shouldForward()) socket.send(DatagramPacket(packet, packet.size, host, port))
     }
 
     override fun close() {
