@@ -37,6 +37,8 @@ fun rcChannelsForIncomingData(
 ): List<Int> {
     if (incoming.size != RC_CHANNEL_COUNT || current.size != RC_CHANNEL_COUNT) return incoming
     return when {
+        inputMode == RcInputMode.ANDROID_HID && source == "RC-FUSION" -> incoming
+        inputMode == RcInputMode.ANDROID_HID && source == "V3S-RCMSG" -> current
         inputMode.usesV3sRcMsg && source == "V3S-RCMSG" -> incoming
         source == "RC-FUSION" -> incoming.take(6) + current.drop(6)
         source == "V3S-RCMSG" -> current.take(6) + incoming.drop(6)
@@ -70,7 +72,7 @@ fun rcTopStatusText(
         RcInputMode.ANDROID_FUSION ->
             "dji_rc online $rcType  getevent ${formatRcHz(geteventHz)} · 40007 ${formatRcHz(p40007Hz)}"
         RcInputMode.ANDROID_HID ->
-            "dji_rc online $rcType  HID ${formatRcHz(geteventHz)} · 40007 ${formatRcHz(p40007Hz)}"
+            "HID 本地 $rcType  ${formatRcHz(geteventHz)} · 按键/拨杆直读"
     }
 }
 

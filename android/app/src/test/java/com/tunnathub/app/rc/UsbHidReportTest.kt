@@ -5,6 +5,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UsbHidReportTest {
+    @Test fun hidButtonsAndLocalSwitchesPopulateAllChannels() {
+        val frame = report(1024, 1024, 1024, 1024, 1024, 1024)
+        frame[16] = 15
+        frame[17] = 31
+        val sample = UsbHidReport.parse(frame, 18, 10)!!
+        assertEquals(listOf(1,1,1,1,1,1,1,1,1), listOf(sample.stop, sample.back,
+            sample.rec, sample.shot, sample.up, sample.down, sample.left, sample.right, sample.btn))
+        HidLocalControls.key(131, true)
+        HidLocalControls.key(136, true)
+        val merged = HidLocalControls.merge(sample)
+        assertEquals(1, merged.l1)
+        assertEquals(1, merged.r3)
+        val packet = RcMsgCodec.decodeLocal(RcMsgCodec.encode(sample, 1, true, false))!!
+        assertEquals(16, packet.chs.size)
+        assertEquals(1000, packet.chs[6])
+        assertEquals(2000, packet.chs[7])
+        assertTrue(packet.chs.drop(8).all { it == 2000 })
+        HidLocalControls.key(131, false)
+        HidLocalControls.key(136, false)
+        assertEquals(0, HidLocalControls.merge(sample).l1)
+        assertEquals(1, packet.rec)
+        // Restore centered switch defaults for other tests.
+        HidLocalControls.key(132, true)
+        HidLocalControls.key(135, true)
+        HidLocalControls.releaseKeys()
+    }
     private fun report(vararg values: Int): ByteArray = ByteArray(18).also { b ->
         b[0] = 2
         values.forEachIndexed { i, value ->

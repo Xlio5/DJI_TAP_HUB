@@ -68,7 +68,7 @@ class UsbHidRcReader(
                 if (!isActive) break
                 if (completed == request) {
                     UsbHidReport.parse(buffer.array(), buffer.position(), System.currentTimeMillis())
-                        ?.let(onSample)
+                        ?.let { onSample(HidLocalControls.merge(it)) }
                 }
             }
         } finally {

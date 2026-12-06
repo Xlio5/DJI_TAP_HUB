@@ -43,6 +43,7 @@ class HidRcService : Service() {
                     Port40007RcReader(Tcp40007PacketSource(), it, geteventOwnsCameraButtons = false)
                 },
                 transport = transport,
+                primaryOnly = true,
                 onSourceStats = { TunNatVpnService.fusedRcSourceStatsState.value = it },
                 onError = { source, error -> AppLog.w("UsbHid", "$source: ${error.message}") }
             ).also { it.start() }
@@ -51,6 +52,7 @@ class HidRcService : Service() {
     }
 
     override fun onDestroy() {
+        HidLocalControls.releaseKeys()
         runtime?.close()
         runtime = null
         super.onDestroy()

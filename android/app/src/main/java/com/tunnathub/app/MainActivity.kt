@@ -359,6 +359,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Android Activity's public input callback; AndroidX core marks its forwarding override restricted.
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (RcInputMode.fromPreferences(this) == RcInputMode.ANDROID_HID &&
+            event.action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP) &&
+            com.tunnathub.app.rc.HidLocalControls.key(event.keyCode,
+                event.action == android.view.KeyEvent.ACTION_DOWN)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         registerReceiver(usbReceiver, IntentFilter(USB_PERM_ACTION), Context.RECEIVER_NOT_EXPORTED)
@@ -2188,7 +2198,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                 Text(
                                     when (rcInputMode) {
                                         RcInputMode.ANDROID_FUSION -> "Android 本地融合 getevent + 40007，CH1-6 即时，本地发布给 V3s。"
-                                        RcInputMode.ANDROID_HID -> "内置 USB HID 六轴（需 USB 授权，无需 root/ADB），40007 提供按键。会接管 HID 接口，请勿同时使用其他 HID 采集 App。"
+                                        RcInputMode.ANDROID_HID -> "本地 USB HID 六轴/九个按键位 + Android F1–F6 拨杆。无需 V3s、40007、root 或 ADB；拨杆 KeyEvent 需要 App 在前台。CH7/8 左右三段，CH9–16 录像/拍照/暂停/返回/上/下/左/右。"
                                         RcInputMode.V3S_SERIAL -> "DJI 串口 → V3s → rcmsg → App。"
                                         RcInputMode.V3S_ADB -> "V3s 通过网络 ADB getevent 获取摇杆，再用 rcmsg 回传 App。"
                                     },

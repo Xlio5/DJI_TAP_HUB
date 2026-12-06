@@ -23,7 +23,8 @@ class RcFusionRuntime(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val publishIntervalMs: Long = 20L,
     private val onError: (String, Throwable) -> Unit = { _, _ -> },
-    private val onSourceStats: (RcSourceStats) -> Unit = {}
+    private val onSourceStats: (RcSourceStats) -> Unit = {},
+    private val primaryOnly: Boolean = false
 ) : AutoCloseable {
     @Volatile private var latestGetevent: RcInputSample? = null
     @Volatile private var latest40007: RcInputSample? = null
@@ -55,7 +56,7 @@ class RcFusionRuntime(
                     if (isActive) delay(300L)
                 }
             }
-            launch {
+            if (!primaryOnly) launch {
                 while (isActive) {
                     try {
                         port40007ReaderFactory { note40007(it) }.runBlocking()
@@ -75,7 +76,10 @@ class RcFusionRuntime(
                         val now = nowMs()
                         val ge = latestGetevent
                         val p4 = latest40007
-                        val fused = RcFusionEngine.fuse(ge, p4, now)
+                        val fused = if (primaryOnly) {
+                            if (RcFusionEngine.isFresh(ge, now, 300L)) ge!!
+                            else RcInputSample.axes("usb-hid-stale", List(6) { 0 }, now)
+                        } else RcFusionEngine.fuse(ge, p4, now)
                         // 对齐 V3s 的发布策略: 固定周期(20ms) + **按键变化立即发布**
                         // (对应 V3s adb_rc_publish_thread 的 g_adb_publish_gate.notify()
                         //  以及 adb_rc_should_send_direct_edge 的按键边沿直发 RCM1)

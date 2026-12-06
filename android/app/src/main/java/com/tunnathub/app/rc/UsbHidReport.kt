@@ -11,6 +11,14 @@ object UsbHidReport {
         if (raw.all { it == 0 }) return null
         // Standard stick span is about 1024 +/- 660. Keep the project's +/-660 scale.
         val order = intArrayOf(2, 3, 1, 0, 4, 5)
-        return RcInputSample.axes("usb-hid", order.map { (raw[it] - 1024).coerceIn(-660, 660) }, timestampMs)
+        val buttons = bytes[16].toInt() and 15
+        val direction = bytes[17].toInt() and 31
+        fun b(bit: Int) = (buttons shr bit) and 1
+        fun d(bit: Int) = (direction shr bit) and 1
+        return RcInputSample(source = "usb-hid",
+            axes = order.map { (raw[it] - 1024).coerceIn(-660, 660) },
+            stop = b(0), back = b(1), rec = b(2), shot = b(3),
+            up = d(0), down = d(1), left = d(2), right = d(3), btn = d(4),
+            timestampMs = timestampMs)
     }
 }
