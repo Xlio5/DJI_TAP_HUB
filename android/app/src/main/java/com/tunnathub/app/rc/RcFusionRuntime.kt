@@ -31,6 +31,8 @@ class RcFusionRuntime(
     @Volatile private var geteventHz = 0f
     @Volatile private var p40007Hz = 0f
     @Volatile private var geteventLastAtMs = 0L
+    private var hidWindowStartMs = 0L
+    private var hidWindowCount = 0L
     @Volatile private var p40007LastAtMs = 0L
     /** 内部健康标志: publish 连续失败超阈值 → false。外层 startRcFusionRuntime 据此重建整个融合 (含新 socket)。 */
     @Volatile var isHealthy: Boolean = true
@@ -113,7 +115,21 @@ class RcFusionRuntime(
     private fun noteGetevent(sample: RcInputSample) {
         latestGetevent = sample
         val now = nowMs()
-        geteventHz = updateRate(geteventHz, geteventLastAtMs, now)
+        if (sample.source == "usb-hid") {
+            if (hidWindowStartMs == 0L || now < hidWindowStartMs) {
+                hidWindowStartMs = now
+                hidWindowCount = 0L
+            }
+            hidWindowCount++
+            val elapsed = now - hidWindowStartMs
+            if (elapsed >= 1000L) {
+                geteventHz = hidWindowCount * 1000f / elapsed
+                hidWindowStartMs = now
+                hidWindowCount = 0L
+            }
+        } else {
+            geteventHz = updateRate(geteventHz, geteventLastAtMs, now)
+        }
         geteventLastAtMs = now
         emitSourceStats()
     }
