@@ -26,8 +26,20 @@ HID 读取只需要 USB 授权，不需要 root、Shizuku 或 ADB。此模式不
 
 不沿用参考 App 的 14ms 节流或序号去重，每份有效报告均更新样本与到达速率，周期回传仍沿用原有约 50Hz 发布器。六轴全零报告不更新。HID 样本超过 300ms 失效，轴归中、瞬时按键清零；左右三段保留本次运行记住的位置。
 
+## HID + DUSS 补充
+
+HID 模式同时绑定本地 DUSS 服务，订阅 DJI `ProtocolManager` 的 `06/AE` 数据包；不使用 ADB、root 或 TCP 40007。六轴、录像、拍照、暂停、返回和五维键继续来自 HID；DUSS 只补充对焦、返航、ARM（现有 aircraft 字段）、C1/C2/C3、模式和扩展状态（dial）。不会对同一按键将两路状态相或。
+
+DUSS 状态超过 1 秒不更新则停止补充，HID 超过 300ms 则仍按原逻辑清零。C4/FN 尚未加入现有 RCMSG 字段，不宣称全部控件均已支持。DUSS 更新由发布循环每 5ms 检查，按键变化可触发提前发布。
+
+此实现针对 RC701 当前安装的 `com.dji.agrasx`：参考程序使用 DJI 进程名接入厂商框架，本项目采用同样方式，服务仍属于本项目 UID。JNI 桥仅申请 `Lcom/dji/protocol/` 隐藏 API 访问。不同系统版本的权限检查可能不同，需以 `TUN[DussRc]` 的首包日志确认收包，不能仅凭订阅日志判断成功。
+
+编译需要设置 `GSTREAMER_ROOT_ANDROID` 指向含 `arm64/` 的 SDK，执行 `gradlew.bat testDebugUnitTest lintDebug assembleDebug`。新增纯解析测试覆盖短帧拒绝、补充字段、HID 来源优先及超时失效。
+
 ## 验证状态
+
+实机已确认 DUSS 订阅成功，并在约25秒内收到500个17字节数据包。仍需操作每个物理控件核对映射。
 
 单元测试覆盖小端解析、排列、中心/满量程、短帧/错误 report ID/全零报告、HID 新鲜窗口、40007 REC/SHOT 保留和固件模式映射。
 
-实机已确认系统能弹出 DJI Virtual Joystick 授权，并成功接管 `2CA3:1501 interface=0 endpoint=129`。HID 使用独立 HidRcService，未连接 V3s 时也发布本地通道，VPN 链路运行时才转发 UDP。仍需逐个移动四杆和拨轮，核对实际方向、频率及接口释放行为，并确认 40007 按键独立更新。
+实机已确认系统能弹出 DJI Virtual Joystick 授权，并成功接管 `2CA3:1501 interface=0 endpoint=129`。HID 使用独立 HidRcService，未连接 V3s 时也发布本地通道，VPN 链路运行时才转发 UDP。仍需逐个移动四杆和拨轮，核对实际方向、频率及接口释放行为。
