@@ -2,6 +2,10 @@ package com.tunnathub.app.rc
 
 /** Reference controller sends F1..F6 as Android key events, not USB report bits. */
 object HidLocalControls {
+    @Volatile private var duss: RcInputSample? = null
+    fun updateDuss(sample: RcInputSample) { duss = sample }
+    fun supplement(sample: RcInputSample, now: Long): RcInputSample =
+        DussRcReport.supplement(sample, duss, now)
     @Volatile private var keys = 0
     @Volatile var leftPosition: Int = 1
         private set
@@ -25,7 +29,7 @@ object HidLocalControls {
             r1 = bit(3), r2 = bit(4), r3 = bit(5))
     }
 
-    @Synchronized fun releaseKeys() { keys = 0 }
+    @Synchronized fun releaseKeys() { keys = 0; duss = null }
 
     /** Standalone HID channel assignment; switch positions latch on F1..F6 DOWN. */
     fun channels(sample: RcInputSample): List<Int> {

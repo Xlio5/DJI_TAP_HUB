@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(gstqgcplayer C CXX)
+add_library(duss_access SHARED duss_access.c)
 
 # GStreamer Android SDK 路径。公开仓库不分发第三方预编译静态库；
 # 通过 CMake 参数或环境变量指向本地准备好的 arm64 SDK 子集。

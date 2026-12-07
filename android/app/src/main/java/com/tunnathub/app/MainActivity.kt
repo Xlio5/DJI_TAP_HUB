@@ -619,6 +619,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
     val serviceFusedRcData by TunNatVpnService.fusedRcDataState
     val serviceRcSourceStats by TunNatVpnService.fusedRcSourceStatsState
     var rcInputMode by remember { mutableStateOf(RcInputMode.fromPreferences(ctx)) }
+    var rcOutputSettings by remember { mutableStateOf(RcOutputSettings()) }
     var selectedTab by remember { mutableStateOf(Tab.VIDEO) }
 
     fun fmtSize(bytes: Long): String = when {
@@ -1605,6 +1606,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
             var loaded by remember { mutableStateOf(false) }
 
             LaunchedEffect(vpnRunning, roReload) {
+                loaded = false
                 if (!vpnRunning) return@LaunchedEffect
                 roMsg = "读取中..."
                 val res = withContext(Dispatchers.IO) {
@@ -1617,6 +1619,10 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                 if (res.isNotEmpty()) {
                     rcOutMode = jsonString(res, "mode") ?: "sbus"
                     roBaud = jsonString(res, "baud") ?: "auto"
+                    rcOutputSettings = runCatching { RcOutputSettings.fromJson(res) }.getOrElse {
+                        roMsg = "配置格式错误，请刷新重试"
+                        return@LaunchedEffect
+                    }
                     roPreset = jsonString(res, "map_preset") ?: "default"
                     roMap = channelMapToString(channelMapToList(jsonString(res, "map") ?: ""))
                     roLocks = channelLocksToString(channelLocksToList(jsonString(res, "lock") ?: ""))
@@ -1875,8 +1881,17 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                             val scJson = SRC_CFG_GROUPS.flatMap { it.second }
                                 .joinToString(",") { "\"${it.key}\":${srcCfg[it.key] ?: it.def}" }
                             val scPart = if (srcCfgLoaded) ""","src_cfg":{$scJson}""" else ""
+                            if (!loaded || !vpnRunning) {
+                                roMsg = "请先连接并读取配置"
+                                return@Button
+                            }
+                            val settingsError = rcOutputSettings.validationError()
+                            if (settingsError != null || (roBaud != "auto" && roBaud.toIntOrNull()?.let { it in 9600..4000000 } != true)) {
+                                roMsg = settingsError ?: "波特率须为 auto 或 9600–4000000"
+                                return@Button
+                            }
                             val body = """{"mode":"$rcOutMode","baud":"$roBaud","map_preset":"$roPreset","map":"${channelMapToString(channelSources)}","lock":"${channelLocksToString(channelLocks)}","sbus_std":$roSbusStd$scPart}"""
-                            apiPost("/api/rc/output", body) { ok ->
+                            apiPost("/api/rc/output", rcOutputSettings.mergeIntoJson(body)) { ok ->
                                 roMsg = if (ok) "已保存, V3s 将自动应用" else "保存失败, 请检查连接"
                             }
                         }, modifier = Modifier.height(34.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)) { Text("保存并应用", fontSize = 11.sp) }
@@ -2244,9 +2259,9 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                     }
                                 }
 
-                                // ── RC 输出 (SBUS/CRSF @UART0) ──
+                                // ── RC 输出 (ADB: UART1 / 串口采集: SC16) ──
                                 Spacer(Modifier.height(16.dp)); HorizontalDivider(color = Color(0xFF1E293B)); Spacer(Modifier.height(12.dp))
-                                SectionHdr("RC 输出 (UART0)")
+                                SectionHdr(if (rcInputMode == RcInputMode.V3S_ADB) "RC 输出 (UART1)" else "RC 输出 (SC16)")
                                 Text("SBUS 100k 8E2 / CRSF 420k 8N1, 可自定义通道映射 (参考 EdgeTX)", fontSize = 9.sp, color = Color(0xFF64748B))
                                 Spacer(Modifier.height(8.dp))
 
@@ -2255,10 +2270,12 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                 var roMap by remember { mutableStateOf("") }
                                 var roSbusStd by remember { mutableStateOf(true) }
                                 var roMsg by remember { mutableStateOf("") }
+                                var roLoaded by remember { mutableStateOf(false) }
                                 var roReload by remember { mutableStateOf(0) }   // 每次进入 +1 强制重载
 
                                 // 加载当前配置: 进入配置页时强制从 V3s 读取 (含已保存的 crsf/sbus 模式)
                                 LaunchedEffect(vpnRunning, roReload) {
+                                    roLoaded = false
                                     if (!vpnRunning) return@LaunchedEffect
                                     roMsg = "读取中..."
                                     // H-3: 网络请求放 IO 线程, 避免阻塞主线程 (ANR 风险)
@@ -2276,6 +2293,11 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                     if (text.isNotEmpty()) {
                                         rcOutMode = jsonString(text, "mode") ?: "sbus"
                                         roBaud = jsonString(text, "baud") ?: "auto"
+                                        rcOutputSettings = runCatching { RcOutputSettings.fromJson(text) }.getOrElse {
+                                            roMsg = "配置格式错误，请刷新重试"
+                                            return@LaunchedEffect
+                                        }
+                                        roLoaded = true
                                         roPreset = jsonString(text, "map_preset") ?: "default"
                                         roMap = jsonString(text, "map") ?: ""
                                         // sbus_std 是布尔(false 无引号), jsonString 正则只匹配带引号字符串 → 会误读。
@@ -2293,7 +2315,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                 // 模式
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("模式", fontSize = 11.sp, color = Color(0xFF94A3B8), modifier = Modifier.width(44.dp))
-                                    listOf("sbus" to "SBUS", "crsf" to "CRSF").forEach { (v, label) ->
+                                    listOf("sbus" to "SBUS", "sbus_custom" to "定制SBUS", "crsf" to "CRSF").forEach { (v, label) ->
                                         Surface(color = if (rcOutMode == v) Color(0xFF0EA5E9) else Color(0xFF1E293B), shape = RoundedCornerShape(6.dp),
                                             onClick = { rcOutMode = v }) {
                                             Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (rcOutMode == v) Color.Black else Color(0xFF64748B), modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
@@ -2329,7 +2351,7 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                         Text("自动", fontSize = 10.sp, color = if (roBaud == "auto") Color.Black else Color(0xFF64748B), modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
                                     }
                                     Surface(color = if (roBaud != "auto") Color(0xFF0EA5E9) else Color(0xFF1E293B), shape = RoundedCornerShape(6.dp),
-                                        onClick = { roBaud = if (rcOutMode == "crsf") "400000" else if (roSbusStd) "100000" else "115200" }) {
+                                        onClick = { roBaud = if (rcOutMode == "crsf") "400000" else if (rcOutMode == "sbus" && roSbusStd) "100000" else "115200" }) {
                                         Text("手动", fontSize = 10.sp, color = if (roBaud != "auto") Color.Black else Color(0xFF64748B), modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
                                     }
                                     if (roBaud != "auto") {
@@ -2340,10 +2362,12 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                         }
                                     } else {
                                         // auto: 实际波特率由固件按 sbus_std 决定 (std→100k, 非std→115200; CRSF→420k)
-                                        Text(if (rcOutMode == "crsf") "→ 400000" else if (roSbusStd) "→ 100000" else "→ 115200",
+                                        Text(if (rcOutMode == "crsf") "→ 400000" else if (rcOutMode == "sbus" && roSbusStd) "→ 100000" else "→ 115200",
                                             fontSize = 10.sp, color = Color(0xFF22C55E))
                                     }
                                 }
+
+                                RcOutputSettingsEditor(rcOutMode, rcInputMode, rcOutputSettings) { rcOutputSettings = it }
 
                                 // 通道映射已移到左侧栏"遥控"页的通道设置工作台
 
@@ -2352,8 +2376,17 @@ fun TunNatHubApp(usbFound: Boolean, connectionState: String = "idle", usbPollCou
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Button(onClick = {
                                         roMsg = ""
+                                        if (!roLoaded || !vpnRunning) {
+                                            roMsg = "请先连接并读取配置"
+                                            return@Button
+                                        }
+                                        val settingsError = rcOutputSettings.validationError()
+                                        if (settingsError != null || (roBaud != "auto" && roBaud.toIntOrNull()?.let { it in 9600..4000000 } != true)) {
+                                            roMsg = settingsError ?: "波特率须为 auto 或 9600–4000000"
+                                            return@Button
+                                        }
                                         val body = """{"mode":"$rcOutMode","baud":"$roBaud","map_preset":"$roPreset","map":"$roMap","sbus_std":$roSbusStd}"""
-                                        apiPost("/api/rc/output", body) { ok ->
+                                        apiPost("/api/rc/output", rcOutputSettings.mergeIntoJson(body)) { ok ->
                                             roMsg = if (ok) "已保存, V3s 将自动应用" else "保存失败, 请检查连接"
                                         }
                                     }, modifier = Modifier.height(32.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text("保存并应用", fontSize = 11.sp) }

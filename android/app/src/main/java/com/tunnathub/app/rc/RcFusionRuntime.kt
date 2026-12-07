@@ -77,7 +77,7 @@ class RcFusionRuntime(
                         val ge = latestGetevent
                         val p4 = latest40007
                         val fused = if (primaryOnly) {
-                            if (RcFusionEngine.isFresh(ge, now, 300L)) ge!!
+                            if (RcFusionEngine.isFresh(ge, now, 300L)) HidLocalControls.supplement(ge!!, now)
                             else RcInputSample.axes("usb-hid-stale", List(6) { 0 }, now)
                         } else RcFusionEngine.fuse(ge, p4, now)
                         // 对齐 V3s 的发布策略: 固定周期(20ms) + **按键变化立即发布**

@@ -5,6 +5,7 @@
 
     <!-- 网络权限（ExoPlayer RTSP 需要） -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="dji.permission.PROTOCOL" />
 
     <!-- USB Host 权限 -->
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
@@ -36,6 +37,8 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.TUNNATHUB">
 
+        <service android:name=".service.DussRcService" android:exported="false"
+            android:process="com.dji.agrasx" />
         <!-- 主 Activity -->
         <activity
             android:name=".MainActivity"

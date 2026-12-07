@@ -2,6 +2,8 @@ package com.tunnathub.app.service
 
 import android.app.*
 import android.content.Intent
+import android.content.*
+import androidx.core.content.ContextCompat
 import android.os.IBinder
 import com.tunnathub.app.MainActivity
 import com.tunnathub.app.RcInputMode
@@ -12,6 +14,25 @@ import java.net.DatagramSocket
 /** Local USB input remains available when the external V3s/VPN link is absent. */
 class HidRcService : Service() {
     private var runtime: RcFusionRuntime? = null
+    private var dussBound = false
+    private var dussReceived = false
+    private val dussConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
+        override fun onServiceDisconnected(name: ComponentName?) {}
+    }
+    private val dussReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent) {
+            if (!dussReceived) {
+                dussReceived = true
+                AppLog.i("DussRc", "Supplement reached HID publisher")
+            }
+            fun bit(name: String) = intent.getIntExtra(name, 0)
+            HidLocalControls.updateDuss(RcInputSample(source = "duss", axes = List(6) { 0 },
+                timestampMs = intent.getLongExtra("at", 0), focus = bit("focus"), rth = bit("rth"),
+                aircraft = bit("aircraft"), c1 = bit("c1"), c2 = bit("c2"), c3 = bit("c3"),
+                mode = intent.getStringExtra("mode") ?: "?", dial = bit("dial")))
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -31,6 +52,9 @@ class HidRcService : Service() {
             return START_NOT_STICKY
         }
         if (runtime == null) {
+            ContextCompat.registerReceiver(this, dussReceiver, IntentFilter("$packageName.DUSS_RC"),
+                ContextCompat.RECEIVER_NOT_EXPORTED)
+            dussBound = bindService(Intent(this, DussRcService::class.java), dussConnection, BIND_AUTO_CREATE)
             val socket = DatagramSocket()
             val transport = RcMsgTransport(socket,
                 onLocalData = { TunNatVpnService.fusedRcDataState.value = it },
@@ -52,6 +76,8 @@ class HidRcService : Service() {
     }
 
     override fun onDestroy() {
+        if (dussBound) unbindService(dussConnection)
+        runCatching { unregisterReceiver(dussReceiver) }
         HidLocalControls.releaseKeys()
         runtime?.close()
         runtime = null

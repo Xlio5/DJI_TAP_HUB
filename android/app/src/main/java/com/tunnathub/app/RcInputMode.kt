@@ -21,7 +21,7 @@ enum class RcInputMode(val prefValue: String, val label: String) {
 
         fun fromPref(value: String?): RcInputMode = when (value) {
             "v3s_rcmsg" -> V3S_SERIAL
-            else -> values().firstOrNull { it.prefValue == value } ?: ANDROID_FUSION
+            else -> values().firstOrNull { it.prefValue == value } ?: V3S_ADB
         }
 
         fun fromPreferences(context: Context): RcInputMode =

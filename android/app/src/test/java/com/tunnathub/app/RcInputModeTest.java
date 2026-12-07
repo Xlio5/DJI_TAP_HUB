@@ -5,7 +5,7 @@ import java.util.List;
 
 public final class RcInputModeTest {
     public static void main(String[] args) {
-        parsesSavedModeWithAndroidFusionAsDefault();
+        parsesSavedModeWithV3sAdbAsDefault();
         appliesBothV3sModesAsFullRcInput();
         keepsAndroidFusionSplitChannelsWhenSelected();
         formatsTopStatusForV3sRcmsgMode();
@@ -40,10 +40,12 @@ public final class RcInputModeTest {
         assertEquals("dji_rc online RC-FUSION  getevent 64Hz · 40007 0.4Hz", text, "android top status");
     }
 
-    private static void parsesSavedModeWithAndroidFusionAsDefault() {
-        assertEquals(RcInputMode.ANDROID_FUSION, RcInputMode.Companion.fromPref(null), "null mode fallback");
-        assertEquals(RcInputMode.ANDROID_FUSION, RcInputMode.Companion.fromPref("bad"), "bad mode fallback");
+    private static void parsesSavedModeWithV3sAdbAsDefault() {
+        assertEquals(RcInputMode.V3S_ADB, RcInputMode.Companion.fromPref(null), "null mode fallback");
+        assertEquals(RcInputMode.V3S_ADB, RcInputMode.Companion.fromPref("bad"), "bad mode fallback");
         assertEquals(RcInputMode.V3S_SERIAL, RcInputMode.Companion.fromPref("v3s_rcmsg"), "legacy v3s mode parse");
+        assertEquals(RcInputMode.ANDROID_FUSION, RcInputMode.Companion.fromPref("android_fusion"), "saved fusion");
+        assertEquals(RcInputMode.ANDROID_HID, RcInputMode.Companion.fromPref("android_hid"), "saved hid");
         assertEquals(RcInputMode.V3S_SERIAL, RcInputMode.Companion.fromPref("v3s_serial"), "serial mode parse");
         assertEquals(RcInputMode.V3S_ADB, RcInputMode.Companion.fromPref("v3s_adb"), "adb mode parse");
     }
