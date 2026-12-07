@@ -53,7 +53,7 @@ static bool g_pwrEnabled = false;
 // ═══════════════════════════════════════════════════════════════
 // 常量
 // ═══════════════════════════════════════════════════════════════
-#define VERSION     "1.6.92-pwr-en"   // PF6 external transmitter power control + UART2 双向透传
+#define VERSION     "1.6.93-pwr-en"   // PF6 供电 + UART2 双向透传 + 桥运行态诊断(/api/uart2)
 constexpr int    PORT       = 8080;
 constexpr int    BUF_SZ     = 8192;
 constexpr int    MAX_CLI    = 8;
@@ -1438,6 +1438,10 @@ static Response handleRequest(const Request& req) {
             // 优先读 /tmp，避免 /var/log 被日志打满后状态卡在旧值。
             resp.body = readFirstExisting({"/tmp/rc_state.json", "/var/log/rc_state.json"});
             if (resp.body.empty()) resp.body = R"({"error":"no RC data yet"})";
+        } else if (p == "/api/uart2") {
+            // UART2 透传桥运行态: 串口收/发字节、打开次数、最后错误、首段原始字节
+            resp.body = readFirstExisting({"/tmp/uart2_udp.json"});
+            if (resp.body.empty()) resp.body = R"({"error":"no uart2 state yet"})";
         } else if (p == "/api/dji_rc/log") {
             // 诊断接口: 抓启动配置行 + 热重配检测行 + 状态刷屏行 + tail
             std::string boot = exec({"sh", "-c",

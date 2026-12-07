@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 namespace {
@@ -74,6 +75,26 @@ bool SerialUdpBridge::retry() {
     return !stopping_;
 }
 
+SerialUdpStats SerialUdpBridge::stats() const {
+    SerialUdpStats s;
+    s.serial_open = st_open_.load();
+    s.last_errno = st_errno_.load();
+    s.opens = st_opens_.load();
+    s.serial_rx = st_serial_rx_.load();
+    s.serial_tx = st_serial_tx_.load();
+    s.udp_tx = st_udp_tx_.load();
+    s.udp_rx = st_udp_rx_.load();
+    s.udp_errors = st_udp_err_.load();
+    static const char *kHex = "0123456789abcdef";
+    std::lock_guard<std::mutex> lock(sample_mutex_);
+    s.sample_hex.reserve(sample_len_ * 2);
+    for (std::size_t i = 0; i < sample_len_; ++i) {
+        s.sample_hex.push_back(kHex[sample_[i] >> 4]);
+        s.sample_hex.push_back(kHex[sample_[i] & 0x0F]);
+    }
+    return s;
+}
+
 void SerialUdpBridge::run(SerialUdpConfig config) {
     sockaddr_in destination{};
     destination.sin_family = AF_INET;
@@ -123,6 +144,7 @@ void SerialUdpBridge::run(SerialUdpConfig config) {
                     ioctl(serial.value, TCFLSH, TCIFLUSH) == 0;
         }
         if (!setup) {
+            st_errno_ = errno;
             if (!reported) {
                 std::fprintf(stderr, "SerialUdpBridge: serial setup for %s failed (errno=%d); retrying\n",
                              device_.c_str(), errno);
@@ -132,6 +154,14 @@ void SerialUdpBridge::run(SerialUdpConfig config) {
             continue;
         }
         reported = false;
+        st_open_ = true;
+        st_opens_ += 1;
+        {
+            // 每次重连清空采样, 记录这一轮最先收到的原始字节
+            std::lock_guard<std::mutex> lock(sample_mutex_);
+            sample_len_ = 0;
+            sample_pending_ = true;
+        }
         std::array<char, 1024> buffer{};
         std::size_t used = 0;
         auto last_read = std::chrono::steady_clock::now();
@@ -153,17 +183,23 @@ void SerialUdpBridge::run(SerialUdpConfig config) {
             if (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
                 char discard[64];
                 (void)recv(udp.value, discard, sizeof(discard), MSG_DONTWAIT);
+                st_udp_err_ += 1;
             }
             // ── UDP -> 串口 (反向) ──
             if (fds[1].revents & POLLIN) {
                 std::array<char, 1024> downlink{};
                 const auto n = recv(udp.value, downlink.data(), downlink.size(), MSG_DONTWAIT);
                 if (n > 0) {
+                    st_udp_rx_ += static_cast<unsigned long long>(n);
                     std::size_t off = 0;
                     while (off < static_cast<std::size_t>(n) && !stopping_) {
                         const auto w = write(serial.value, downlink.data() + off,
                                              static_cast<std::size_t>(n) - off);
-                        if (w > 0) { off += static_cast<std::size_t>(w); continue; }
+                        if (w > 0) {
+                            off += static_cast<std::size_t>(w);
+                            st_serial_tx_ += static_cast<unsigned long long>(w);
+                            continue;
+                        }
                         if (w < 0 && errno == EINTR) continue;
                         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                             pollfd writable{serial.value, POLLOUT, 0};
@@ -184,6 +220,17 @@ void SerialUdpBridge::run(SerialUdpConfig config) {
             if (fds[0].revents & POLLIN) {
                 const auto n = read(serial.value, buffer.data() + used, buffer.size() - used);
                 if (n > 0) {
+                    st_serial_rx_ += static_cast<unsigned long long>(n);
+                    if (sample_pending_) {
+                        // 只取本轮打开后的第一段, 用来看线上到底是什么字节
+                        std::lock_guard<std::mutex> lock(sample_mutex_);
+                        if (sample_pending_) {
+                            sample_len_ = std::min<std::size_t>(
+                                static_cast<std::size_t>(n), sample_.size());
+                            std::memcpy(sample_.data(), buffer.data() + used, sample_len_);
+                            sample_pending_ = false;
+                        }
+                    }
                     used += static_cast<std::size_t>(n);
                     last_read = std::chrono::steady_clock::now();
                 } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
@@ -195,7 +242,11 @@ void SerialUdpBridge::run(SerialUdpConfig config) {
                 // Retry transient backpressure without reading past the bounded buffer.
                 while (!stopping_) {
                     const auto n = send(udp.value, buffer.data(), used, MSG_DONTWAIT | MSG_NOSIGNAL);
-                    if (n == static_cast<ssize_t>(used)) { used = 0; break; }
+                    if (n == static_cast<ssize_t>(used)) {
+                        st_udp_tx_ += static_cast<unsigned long long>(used);
+                        used = 0;
+                        break;
+                    }
                     if (n < 0 && errno == EINTR) continue;
                     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                         pollfd writable{udp.value, POLLOUT, 0};
@@ -208,6 +259,7 @@ void SerialUdpBridge::run(SerialUdpConfig config) {
                 }
             }
         }
+        st_open_ = false;   // 串口已关闭, 下面走重连
         if (!retry()) return;
     }
 }

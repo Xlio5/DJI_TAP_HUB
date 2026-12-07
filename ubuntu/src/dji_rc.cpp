@@ -2404,6 +2404,22 @@ int main(int argc, char **argv)
                           line, g20, g0, rx20, rx0, (long long)age20, (long long)age0);
                 g_last_debug_us = n;
             }
+
+            // UART2 透传桥的运行态: 供 /api/uart2 排查"串口到底有没有字节"
+            const SerialUdpStats us = uart2Bridge.stats();
+            char ubuf[768];
+            const int uw = snprintf(ubuf, sizeof(ubuf),
+                "{\"enabled\":%s,\"open\":%s,\"baud\":%d,\"host\":\"%s\",\"port\":%d,"
+                "\"opens\":%llu,\"last_errno\":%d,"
+                "\"serial_rx\":%llu,\"serial_tx\":%llu,\"udp_tx\":%llu,\"udp_rx\":%llu,"
+                "\"udp_errors\":%llu,\"sample_hex\":\"%s\"}\n",
+                g_uart2_udp.enabled ? "true" : "false",
+                us.serial_open ? "true" : "false",
+                g_uart2_udp.baud, g_uart2_udp.host.c_str(), g_uart2_udp.port,
+                us.opens, us.last_errno,
+                us.serial_rx, us.serial_tx, us.udp_tx, us.udp_rx, us.udp_errors,
+                us.sample_hex.c_str());
+            if (uw > 0) write_text_atomic("/tmp/uart2_udp.json", ubuf, uw);
         }
     }
 
